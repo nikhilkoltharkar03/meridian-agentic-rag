@@ -15,6 +15,7 @@ from src.retrieval.schemas import (
     RetrievalResult,
     RetrievalTimings,
 )
+from src.retrieval.semantic_cache import SemanticCache
 from src.retrieval.vector_store import ChromaVectorStore
 
 __all__ = [
@@ -29,6 +30,7 @@ __all__ = [
     "RerankerService",
     "RetrievalResult",
     "RetrievalTimings",
+    "SemanticCache",
     "compute_crag_relevance",
     "reciprocal_rank_fusion",
     "tokenize_for_bm25",
