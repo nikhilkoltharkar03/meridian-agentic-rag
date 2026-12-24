@@ -7,6 +7,7 @@ from src.retrieval.fusion import (
     reciprocal_rank_fusion,
     tokenize_for_bm25,
 )
+from src.retrieval.hybrid import HybridRetriever
 from src.retrieval.reranker import FlashRankReranker, RerankerService
 from src.retrieval.schemas import (
     CachedResponse,
@@ -14,13 +15,16 @@ from src.retrieval.schemas import (
     RetrievalResult,
     RetrievalTimings,
 )
+from src.retrieval.vector_store import ChromaVectorStore
 
 __all__ = [
     "BM25Index",
     "CachedResponse",
+    "ChromaVectorStore",
     "EmbeddingService",
     "FastEmbedProvider",
     "FlashRankReranker",
+    "HybridRetriever",
     "RankedCandidate",
     "RerankerService",
     "RetrievalResult",
