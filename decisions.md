@@ -1,0 +1,188 @@
+# 🧭 Project Decision Log (`decisions.md`)
+
+**Project:** Enterprise Agentic RAG System with Evaluation & Guardrails  
+**Author:** Nikhil Koltharkar  
+**Audience:** Written so **both non-technical reviewers / project mentors** and **senior software/AI engineers** can understand *every major choice* and *why every file in this repository exists*.  
+
+---
+
+## 📖 How to Read This Document
+
+Every major decision below is explained in two layers:
+* **In Plain English:** *What problem did we face, and why does this choice make sense in everyday terms?*
+* **Technical Details:** *Exact tools, versions, rejected alternatives, and engineering trade-offs.*
+
+---
+
+## 🏛️ Part 1: Major Architectural & Engineering Decisions
+
+### Decision 1: Hybrid Search (`FastEmbed` + `BM25`) + `FlashRank` Reranking
+* **In Plain English:**  
+  When searching company records, **meaning-based search** understands ideas (e.g., *"database crash"* matches *"Postgres deadlock"*), while **exact keyword search** finds exact IDs (e.g., `JIRA-1042` or `Pillar P-14`). Using only one misses half the clues. We combine both methods, blend their rankings, and then use a fast local proofreader (**FlashRank**) to pick only the **Top 5 most accurate paragraphs** before asking the AI to write an answer.
+* **Why not just paste all company files into a giant AI prompt?**  
+  Sending hundreds of pages to an AI on every question is slow, expensive, burns through API limits, and causes the AI to miss small details buried in the middle (*"Lost in the Middle"* problem).
+* **Technical Details:**
+  * **Dense Search:** Local ONNX `FastEmbed` (`BAAI/bge-small-en-v1.5`, 384-dim) in `ChromaDB v1.0+`.
+  * **Sparse Search:** `BM25Okapi` (`rank-bm25`).
+  * **Fusion & Rerank:** Reciprocal Rank Fusion ($k=60$) narrows candidates to Top 50 $\rightarrow$ `FlashRank` (`ms-marco-TinyBERT-L-2-v2`, 4 MB, `<20ms` on CPU) selects the Top 5 chunks.
+
+---
+
+### Decision 2: LangGraph State Machine + Corrective RAG (CRAG)
+* **In Plain English:**  
+  Ordinary AI chatbots run in a straight line: *Search $\rightarrow$ Answer*. If the search finds bad documents, a straight-line chatbot still guesses an answer and makes things up. Instead, we built a **self-checking loop** (like an engineer reviewing test data before signing a report): if the retrieved documents score below **70% relevance**, the system automatically rewrites the search query and searches again before answering.
+* **Alternatives Rejected:** `CrewAI` and `AutoGen` (too unpredictable in multi-agent loops and harder to pause cleanly for human approval).
+* **Technical Details:**  
+  `LangGraph ^1.0.8` deterministic state graph with typed reducers (`Annotated[list[AnyMessage], add_messages]`), conditional CRAG rewrite edges, and native `interrupt()` / `Command(resume=...)` human-in-the-loop checkpoints.
+
+---
+
+### Decision 3: 5-Layer Zero-Budget Quota Survival Architecture
+* **In Plain English:**  
+  Free cloud AI APIs have strict daily usage caps. A poorly designed AI agent makes **6 to 7 API calls for a single question**, which exhausts free limits in minutes—especially during testing or a live presentation. We engineered 5 layers of protection so a normal question uses **only 1 cloud API call** (and **0 calls** if asked before):
+  1. **Local First (6 calls $\rightarrow$ 1 call):** Use local `FlashRank` scores to grade search quality (instead of calling an AI 5 times) and route obvious `@jira`/`@gmail`/`@notion` questions using simple code rules.
+  2. **Smart Memory Cache (Semantic Cache):** If a question is essentially the same as a previously verified question ($\ge 96\%$ similar), return the verified answer instantly in `<80ms` with **0 API calls**.
+  3. **4-Tier Automatic Backup Chain:** If Provider 1 hits its limit, seamlessly switch to Provider 2, Provider 3, and finally our unlimited local AI model on the laptop.
+  4. **Smart Tiered Testing:** Every small code save runs free local tests + 10 quick AI checks (~20 calls), while the full 50-question exam runs before major milestones.
+  5. **Strict Word/Token Caps:** Limit context sent to the AI (`1,800` input tokens, `600` output tokens) so daily token limits stretch 3–4x further.
+* **Technical Details:**  
+  Controlled centrally via `src/config.py` (`SEMANTIC_CACHE_ENABLED`, `SEMANTIC_CACHE_THRESHOLD=0.96`, `MAX_CONTEXT_TOKENS=1800`, `MAX_SYNTHESIS_TOKENS=600`) and LangChain `with_fallbacks(...)`.
+
+---
+
+### Decision 4: Hybrid Cloud + Custom Fine-Tuned Local Model (`Meridian-3B-QLoRA`)
+* **In Plain English:**  
+  We asked: *"What if we build our own AI model so we never depend on paid API limits?"*  
+  * **Pre-training a giant AI from scratch** costs millions of dollars and is unrealistic for a student project.
+  * **Fine-tuning a compact open-source 3-billion-parameter model** (`Qwen2.5-3B-Instruct`) on our own citation-grounded examples takes **~45 minutes for free on Google Colab**, compresses down to **~1.9 GB**, and runs **100% locally on our laptop GPU** at **50–75 words/second** with **unlimited \$0 usage forever**.
+  * Better yet, it gives us a genuine scientific experiment for our project report: comparing **Untuned 3B Model** vs. **Our Custom Fine-Tuned 3B Model** vs. **70B Cloud Model** on the exact same 50-question test suite!
+* **Hardware Fit (HP Victus 15-fa0555TX — Core i5-12450H, 16 GB RAM, RTX 3050 4 GB VRAM):**
+  * A `3B Q4_K_M` model + context uses **~2.4–2.6 GB VRAM**, fitting **100% inside the RTX 3050's 4 GB VRAM** for blazing-fast local inference.
+  * Training is kept on **free Google Colab T4 (16 GB VRAM)** because fine-tuning exceeds 4 GB VRAM. Larger 7B/8B local models (~5.2 GB) were rejected because they spill out of 4 GB VRAM and slow down 5x.
+* **Technical Details:**
+  * **Cloud Tiers:** `Groq` (`llama-3.3-70b-versatile` primary + `llama-3.1-8b-instant` fast rewrites) $\rightarrow$ `Google Gemini` (`gemini-2.5-flash` / `gemini-3.5-flash-lite`) $\rightarrow$ `OpenRouter` (`openrouter/free`).
+  * **Local Tier 4:** `Qwen/Qwen2.5-3B-Instruct` fine-tuned via **Unsloth + TRL QLoRA**, quantized to `GGUF Q4_K_M`, served via **Ollama** (`http://localhost:11434/v1`) as `meridian-3b-qlora`. (Full recipe in `docs/fine-tuning-spec.md`.)
+
+---
+
+### Decision 5: 3-Layer Defense-in-Depth Guardrails (Input + Human Approval + Output Proof)
+* **In Plain English:**  
+  Just like a civil engineering structure uses multiple safety factors and barriers rather than relying on a single bolt, we protect the AI at **three checkpoints**:
+  1. **Before the AI reads anything (Input Shield):** Automatically hides private emails, phone numbers, and IDs (`Microsoft Presidio`) and blocks hacking/jailbreak attempts—including malicious instructions hidden inside incoming emails (**Indirect Prompt Injection**).
+  2. **Before the AI changes anything (Human Brake / HITL):** Reading and summarizing happens automatically, but updating a Jira ticket or sending an email **freezes the system** and pops up an Approval Card showing exact before/after changes until a human clicks **Approve**.
+  3. **Before the user sees the answer (Mathematical Fact-Checker):** A separate local verification model checks every sentence against the original source paragraph. Only claims with **$\ge 95\%$ mathematical proof** are accepted; unsupported claims are flagged and stripped.
+* **Technical Details:**  
+  `LLM Guard` + `Presidio` (Layer 1), LangGraph `interrupt()` + `Command(resume=...)` (Layer 2), `Pydantic`/`Instructor` + ONNX int8 `cross-encoder/nli-deberta-v3-small` (`<15ms/claim` on CPU) (Layer 3).
+
+---
+
+### Decision 6: Model Context Protocol (MCP v2) + Deterministic Sandbox Mode
+* **In Plain English:**  
+  Instead of writing messy, one-off glue code for Gmail, Notion, and Jira, we use **MCP (Model Context Protocol)**—an industry standard that acts like a **universal USB-C port for AI tools**.  
+  We also built an **Offline Sandbox Mode** loaded with realistic pre-saved emails, tickets, and design docs. That way, even if college Wi-Fi drops or an external password expires during a live viva or automated GitHub test, **the entire system runs cleanly with 100% reliability**.
+* **Technical Details:**  
+  Official `mcp` Python SDK v2 (`from mcp.server import MCPServer`) over Streamable HTTP mounted via host `lifespan` (`mcp.session_manager.run()`), paired with Pydantic-validated JSON fixtures in `data/mock_fixtures/` (`MCP_SANDBOX_MODE=true`).
+
+---
+
+### Decision 7: Two-Database Storage Design (ChromaDB + SQLite / Neon Postgres)
+* **In Plain English:**  
+  The app stores two different kinds of information:
+  1. **Searchable Document Memory (Vectors & Cache):** Stored directly inside the app folder using **ChromaDB** (no extra database server to install).
+  2. **Conversation History & Frozen Approval States:** Stored in **SQLite** while developing locally on our laptop, and in **Neon Serverless Postgres** (free cloud database) when deployed online.
+* **Why Neon over Supabase for the deployed database?**  
+  Supabase's free tier automatically **pauses databases after 7 days of inactivity**, which breaks a live portfolio link when a recruiter clicks it weeks later. **Neon's free tier wakes up automatically in ~300ms** on the first request without manual intervention.
+* **Technical Details:**  
+  `ChromaDB ^1.0.0` (`PersistentClient`, SQLite3 + HNSW segments) for dense retrieval & semantic caching; `AsyncSqliteSaver` (`aiosqlite`) locally and `AsyncPostgresSaver` (`psycopg`) in production.
+
+---
+
+### Decision 8: \$0 Free-Tier Deployment Split (Vercel + Hugging Face Spaces + Neon)
+* **In Plain English:**  
+  We want a live website link anyone can click on our resume or GitHub README—without paying monthly cloud bills:
+  * **Website Frontend:** Hosted free on **Vercel** (ultra-fast global web hosting).
+  * **AI Backend Engine:** Hosted free on **Hugging Face Spaces (16 GB RAM free tier)**.
+  * **Why NOT Render's Free Tier for the Backend?** Render's free tier only provides **512 MB of RAM**. Because our local safety & search AI models (`FastEmbed`, `FlashRank`, `Presidio`, `DeBERTa`) need ~1.4 GB of RAM, Render would crash immediately with an Out-Of-Memory error. **Hugging Face Spaces gives 16 GB RAM for free**, giving us more than 10x headroom!
+  * **Custom Fine-Tuned Model Weights:** Published free on **Hugging Face Hub** as a verifiable portfolio artifact.
+
+---
+
+### Decision 9: Warm Editorial Light UI + Purposeful 3D & Motion (Zero "AI Slop")
+* **In Plain English:**  
+  Our first UI prototype used dark navy-blue boxes with glowing pills and felt cramped, plain, and like generic "AI-generated slop." We redesigned the interface completely into a **Warm Editorial Light** aesthetic inspired by **Claude, Notion, Perplexity, Dust, and Braintrust**:
+  * **Warm Paper Background (`#FAF9F6`) & Crisp Charcoal Text (`#1C1917`):** Calm, high-trust, feels like a paid professional product, and **looks razor-sharp on bright college classroom projectors** (no dark-mode washout).
+  * **No Cluttered Boxes Around Answers:** Answers sit cleanly on the page with a single quiet expandable reasoning line (`Searched Jira & Gmail · 98% verified · 1.1s`) and a slide-over document panel that highlights the exact verified quote with a **yellow marker sweep (`#FEF08A`)**.
+  * **4 Purposeful Animations / 3D Visuals (Each in Its Own Dedicated Place):**
+    1. Soft interactive **3D Terracotta Ambient Orb** on the empty home screen.
+    2. **Yellow highlighter pen sweep**, spring slide-over sheet, shimmer reasoning text, and rolling KPI counters.
+    3. **Animated curved data-flow beams** on the Connectors page showing Gmail/Notion/Jira flowing into Hybrid RRF.
+    4. **Interactive draggable 3D Embedding Space** on the Connectors page so interviewers can rotate and inspect retrieved document clusters in 3D!
+  * **What We Intentionally Skipped:** Heavy pan-and-zoom `React Flow` node graphs inside the Chat screen (kept Chat calm and readable instead of cluttered).
+* **Technical Details:**  
+  **Next.js 16** (React 19.2, Turbopack default, `proxy.ts`), **Tailwind CSS v4** (`@import "tailwindcss"`, `@theme inline`), **`shadcn/ui`**, **`prompt-kit`**, **`Vercel ai-elements`**, `Newsreader` + `Geist` + `Geist Mono`, and `@media (prefers-reduced-motion: reduce)` compliance.
+
+---
+
+### Decision 10: Modern Verified Tooling (`uv`, Python 3.12, `ruff`, Context7 Checks)
+* **In Plain English:**  
+  Before writing code, we audited every library against up-to-date official documentation (via Context7) so we don't accidentally build with outdated 2023/2024 code that crashes or looks old to interviewers.
+* **Key Modernizations Made:**
+  * **`uv` (Python 3.12):** Replaces slow `pip` with a deterministic lockfile (`uv.lock`) and bypasses the broken Windows Store `python.exe` stub.
+  * **`ruff` only (dropped `black`):** One ultra-fast tool handles both linting (`ruff check`) and formatting (`ruff format`).
+  * **`pydantic-settings`:** Explicitly separated from `pydantic` v2 (which removed built-in `BaseSettings`).
+  * **`Ragas ^0.2.15` (`SingleTurnSample`)**, **`Promptfoo ^0.105`** (`indirect-prompt-injection` plugin), **`ChromaDB ^1.0`** (SQLite3 instead of legacy DuckDB), and **`LANGSMITH_TRACING`** (replacing legacy `LANGCHAIN_TRACING_V2`).
+
+---
+
+### Decision 11: Frequent, Small, Tested Git Commits
+* **In Plain English:**  
+  Instead of dumping thousands of lines into one giant `Initial commit` (which looks copied to placement interviewers), we make **one small, verified commit per feature** (`chore(...)`, `docs(...)`, `feat(...)`, `test(...)`)—passing automated linting and unit tests before every single commit.
+
+---
+
+## 📁 Part 2: Complete File-by-File Map (Why Every File Exists)
+
+Every file currently in the repository has a clear, single responsibility:
+
+### 1. Project Foundation & Configuration Files
+| File | Plain-English Purpose | Technical Role |
+| :--- | :--- | :--- |
+| [`.gitignore`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/.gitignore) | Tells Git which private/temporary files to **never upload** to GitHub (passwords, local databases, huge AI weights, virtual environments, local `.agent/` helper skills). | Prevents secret leaks (`.env`, `credentials/`) and repo bloat (`.venv/`, `data/chroma_db/`, `*.sqlite*`, `*.gguf`, `frontend/node_modules/`). |
+| [`.env.example`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/.env.example) | A safe blank template showing every setting and API key name needed to run the app (without containing real passwords). | Environment contract for 4-tier LLM routing, Ollama `meridian-3b-qlora`, semantic cache thresholds, token caps, MCP sandbox flags, and LangSmith OTEL. |
+| [`pyproject.toml`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/pyproject.toml) | The project's master recipe card: lists the Python version, required libraries, code style rules, and test settings in one place. | PEP 621 manifest with lightweight core deps + modular optional groups (`retrieval`, `agents`, `guardrails`, `eval`) + `dev` group (`pytest`, `ruff`) so Phase 1 installs in seconds. |
+| [`uv.lock`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/uv.lock) | Exact snapshot of library versions so the project runs identically on our laptop, a teammate's PC, GitHub Actions, and cloud deployment. | Deterministic cross-platform dependency lockfile generated by `uv`. |
+
+### 2. Planning, Architecture & Presentation Documentation
+| File | Plain-English Purpose | Technical Role |
+| :--- | :--- | :--- |
+| [`prd.md`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/prd.md) | The "What & Why" blueprint: project vision, target accuracy/speed scores (KPIs), feature list, 8-week schedule, and interview talking points. | Product Requirements Document (FR-1.1 through FR-4.3) and non-functional KPIs. |
+| [`architecture.md`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/architecture.md) | Visual engineering blueprints showing how data flows from the user through safety checks, search, AI models, and verification. | 3-tier architecture, LangGraph state diagram, hybrid RRF flow, MCP runtime, 3-layer guardrails, CI/CD eval, OTEL telemetry, and 4-tier failover matrix. |
+| [`tech-stack.md`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/tech-stack.md) | Explains every software tool we chose, what alternatives we rejected, and how much laptop RAM each part uses. | Technology matrix, component trade-off log, and RAM budget (`~1.40 GB` cloud container / `~3.70 GB` full offline Ollama mode). |
+| [`api-spec.md`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/api-spec.md) | The exact "menu" of messages sent between the website frontend and Python backend (including live streaming and Human Approval payloads). | REST & SSE endpoint contracts (`/health`, `/query`, `/query/stream`, `/agent/approval`, `/agent/state/{thread_id}`), MCP JSON-RPC frames, and HTTP error codes. |
+| [`design.md`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/design.md) | Complete visual style guide for our **Warm Editorial Light** website: colors, fonts, screen layouts, 3D orb/vector space, and animations. | Next.js 16 + Tailwind CSS v4 (`@theme inline`) + `shadcn/ui` + `prompt-kit` + `Vercel ai-elements` frontend architecture. |
+| [`rules.md`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/rules.md) | Our team "engineering discipline handbook" so code stays clean, typed, secure, and well-tested throughout the project. | Coding standards, module isolation rules, LangGraph state immutability, security gates, and Conventional Commit / PR checklists. |
+| [`SETUP.md`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/SETUP.md) | Step-by-step instructions so any reviewer, professor, or recruiter can set up and run the project in 5 minutes. | Local `uv`/venv setup, ChromaDB seeding, FastAPI + Next.js startup, `pytest`/`ruff`, and Docker commands. |
+| [`mentor-project-presentation.md`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/mentor-project-presentation.md) | Non-technical explanation tailored specifically for a **Civil Engineering mentor** using structural engineering analogies (IS codes, Factor of Safety, concrete cube testing) and viva Q&As. | Scope boundaries (In-Scope vs Out-of-Scope), infrastructure use-case example, KPIs, and anticipated mentor questions. |
+| [`docs/eval-dataset-spec.md`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/docs/eval-dataset-spec.md) | Defines our 50-question "quality exam" and how automated GitHub tests block bad changes without wasting free API limits. | Ragas v0.2.15 `SingleTurnSample` schema, category breakdown, Promptfoo indirect injection gates, tiered CI (`fast-eval` vs `full-eval`), and 3-model ablation design. |
+| [`docs/fine-tuning-spec.md`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/docs/fine-tuning-spec.md) | Blueprint for training our own custom `Meridian-3B-QLoRA` local AI model for free on Google Colab and running it on our RTX 3050 laptop. | `Qwen2.5-3B-Instruct` Unsloth QLoRA recipe (`r=16`, 1,500 synthetic RAG pairs), `GGUF Q4_K_M` export, Ollama `Modelfile`, and HF Hub publishing checklist. |
+| [`docs/interview-cheat-sheet.md`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/docs/interview-cheat-sheet.md) | 12 concise, ready-to-speak answers to the toughest placement & viva technical questions about our project. | Defense scripts for RRF math, FlashRank, CRAG, DeBERTa NLI, HITL `interrupt()`, MCP v2, Quota Survival, and QLoRA fine-tuning. |
+| [`decisions.md`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/decisions.md) | **This file** — a living plain-English + technical log explaining *why* every decision and file exists. | Architecture Decision Record (ADR) log updated as new phases are implemented. |
+
+### 3. Application Source Code, Sandbox Data & Automated Tests (Phase 1)
+| File | Plain-English Purpose | Technical Role |
+| :--- | :--- | :--- |
+| [`src/__init__.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/src/__init__.py) | Marks `src/` as a Python code package so modules can import one another cleanly. | Python package initializer. |
+| [`src/config.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/src/config.py) | Single central control panel that reads all settings and validates them immediately on startup (e.g., rejects invalid accuracy thresholds like `125%`). | `pydantic-settings` `BaseSettings` singleton (`get_settings()`), unit-interval validators, and `presidio_entities_list` helper. Zero hardcoded secrets anywhere else in code. |
+| [`src/mcp/__init__.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/src/mcp/__init__.py) | Exports our MCP data schemas and loaders cleanly as one module. | Package exports for `src.mcp`. |
+| [`src/mcp/schemas.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/src/mcp/schemas.py) | Strict data blueprints ensuring every mock Jira ticket, Gmail email, and Notion page matches real-world structure, and converts them into a uniform searchable format while keeping poisoned red-team emails out of the normal index. | Pydantic v2 models (`JiraIssue`, `GmailThread`, `NotionPage`, `WorkspaceDocumentChunk`) and typed JSON loaders (`load_all_sandbox_documents()`). Prevents mock/live schema drift. |
+| [`data/mock_fixtures/jira_fixtures.json`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/data/mock_fixtures/jira_fixtures.json) | 6 realistic sample project tickets (including the Project Apollo database lock blocker `JIRA-1042` and memory leak `JIRA-1048`) for reliable offline demos and tests. | Deterministic sandbox Jira dataset. |
+| [`data/mock_fixtures/gmail_fixtures.json`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/data/mock_fixtures/gmail_fixtures.json) | 5 realistic team emails—including the DBA fix schedule (`GMAIL-892`), an email with phone/email PII (`GMAIL-895`), and 1 flagged hacker attack email (`GMAIL-999`) to test our security shield. | Deterministic sandbox Gmail dataset + indirect prompt injection test fixture. |
+| [`data/mock_fixtures/notion_fixtures.json`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/data/mock_fixtures/notion_fixtures.json) | 5 realistic company specs and SOPs (including the `$18,500/month` Q4 budget cap `NOTION-08` and HITL Escalation SOP `NOTION-15`). | Deterministic sandbox Notion dataset. |
+| [`tests/__init__.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/tests/__init__.py) | Marks `tests/` as a Python test package. | Test package initializer. |
+| [`tests/test_config.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/tests/test_config.py) | 7 automated checks proving our settings load cleanly, respect environment overrides, and reject broken threshold values. | Pytest suite for `src.config` (100% passing). |
+| [`tests/test_fixtures.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/tests/test_fixtures.py) | 4 automated checks proving all 16 sandbox records follow strict schemas and that the poisoned email (`GMAIL-999`) is safely excluded from default search indexing. | Pytest schema-drift & normalization suite for `src.mcp.schemas` (100% passing). |
+
+---
+
+## 📝 Living Log Policy
+Whenever we make a new architectural trade-off or add a new module in upcoming phases (Retrieval, Guardrails, MCP Servers, LangGraph Agent, FastAPI, QLoRA Fine-Tuning, CI/CD, and Next.js 16 Frontend), we will append a concise entry here so this file always remains a complete, up-to-date record of the project.
