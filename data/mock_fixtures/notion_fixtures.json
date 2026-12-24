@@ -1,0 +1,47 @@
+[
+  {
+    "page_id": "NOTION-08",
+    "title": "Q4 Infrastructure & FinOps Cap",
+    "workspace": "Engineering Finance",
+    "last_edited": "2026-10-02T14:30:00Z",
+    "tags": ["finops", "apollo", "budget", "q4"],
+    "content": "All Apollo production clusters must remain within approved Q4 FinOps allocations. The approved Q4 cloud infrastructure cap for Project Apollo is $18,500/month, including a dedicated Postgres read-replica reserve. Overage alerts trigger automatically at 85% utilization.",
+    "url": "https://notion.so/enterprise/NOTION-08"
+  },
+  {
+    "page_id": "NOTION-12",
+    "title": "Project Apollo Architecture Overview",
+    "workspace": "Platform Engineering",
+    "last_edited": "2026-10-04T09:15:00Z",
+    "tags": ["architecture", "apollo", "postgres", "redis"],
+    "content": "Project Apollo serves authentication and billing workflows backed by PostgreSQL 16 (via PgBouncer) and Redis 7 session caching. Peak write concurrency on the users table reaches 400 writes/sec during morning login spikes.",
+    "url": "https://notion.so/enterprise/NOTION-12"
+  },
+  {
+    "page_id": "NOTION-15",
+    "title": "Incident Escalation & HITL Approval SOP",
+    "workspace": "Site Reliability",
+    "last_edited": "2026-10-01T16:45:00Z",
+    "tags": ["sop", "hitl", "jira", "incident"],
+    "content": "P0 production blockers must be transitioned to Escalated / Blocked in Jira with an explicit root-cause comment. Autonomous AI agents may draft transitions or emails, but must trigger a Human-in-the-Loop (HITL) interrupt and receive explicit human approval before executing any write mutation.",
+    "url": "https://notion.so/enterprise/NOTION-15"
+  },
+  {
+    "page_id": "NOTION-19",
+    "title": "Zero-Downtime Database Migration Runbook",
+    "workspace": "DBA Core",
+    "last_edited": "2026-10-05T07:50:00Z",
+    "tags": ["postgres", "migration", "runbook"],
+    "content": "Schema migrations touching high-write tables like users must set lock_timeout = '2s', validate on staging-2 under synthetic write load, and avoid ALTER TABLE locks during peak traffic windows.",
+    "url": "https://notion.so/enterprise/NOTION-19"
+  },
+  {
+    "page_id": "NOTION-22",
+    "title": "Enterprise AI Guardrails & Citation Policy",
+    "workspace": "AI Platform",
+    "last_edited": "2026-10-03T11:20:00Z",
+    "tags": ["guardrails", "nli", "presidio", "rag"],
+    "content": "Every synthesized claim referencing internal Jira, Gmail, or Notion sources must achieve a DeBERTa-v3 NLI entailment probability >= 0.95. Raw emails, phone numbers, and API keys must be redacted via Microsoft Presidio prior to external LLM inference.",
+    "url": "https://notion.so/enterprise/NOTION-22"
+  }
+]

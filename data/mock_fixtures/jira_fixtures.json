@@ -1,0 +1,88 @@
+[
+  {
+    "key": "JIRA-1042",
+    "project": "APOLLO",
+    "summary": "Postgres schema lock timeout",
+    "description": "Staging environment deployment check failed during v2.1 release prep. Migration script 042 fails to acquire table lock on users table due to concurrent writes from the auth service during peak traffic.",
+    "status": "In Progress",
+    "priority": "P0",
+    "assignee": "DBA-Core",
+    "updated_at": "2026-10-05T10:15:00Z",
+    "comments": [
+      "Reproduced lock contention under 400 req/s auth write load on staging-1.",
+      "Coordinating 16:00 UTC maintenance window with DBA team for lock-ordering patch."
+    ],
+    "url": "https://jira.company.internal/browse/JIRA-1042"
+  },
+  {
+    "key": "JIRA-1048",
+    "project": "APOLLO",
+    "summary": "Auth cache memory leak blocking v2.1 release",
+    "description": "Redis session cache eviction policy is misconfigured to noeviction, causing auth-service pod memory usage to climb linearly until OOMKilled after 6 hours.",
+    "status": "Blocked",
+    "priority": "P0",
+    "assignee": "priya.nair@company.internal",
+    "updated_at": "2026-10-05T09:40:00Z",
+    "comments": [
+      "Heap profile confirms unbounded token cache entries when refresh tokens rotate.",
+      "Patch PR #418 switches Redis policy to allkeys-lru with 15-minute TTL."
+    ],
+    "url": "https://jira.company.internal/browse/JIRA-1048"
+  },
+  {
+    "key": "JIRA-1051",
+    "project": "APOLLO",
+    "summary": "PgBouncer connection pool saturation during batch sync",
+    "description": "Nightly Notion sync worker opens 80 idle-in-transaction connections, exhausting the 100-connection PgBouncer pool for 12 minutes at 02:00 UTC.",
+    "status": "In Review",
+    "priority": "P1",
+    "assignee": "arjun.mehta@company.internal",
+    "updated_at": "2026-10-04T18:20:00Z",
+    "comments": [
+      "Reduced worker concurrency from 80 to 16 and added statement_timeout=5000ms."
+    ],
+    "url": "https://jira.company.internal/browse/JIRA-1051"
+  },
+  {
+    "key": "JIRA-1055",
+    "project": "MERIDIAN",
+    "summary": "Integrate Promptfoo indirect prompt injection tests in CI",
+    "description": "Add automated CI red-team assertions targeting retrieved Gmail and Jira context to guarantee >= 90% injection block rate before merging PRs.",
+    "status": "Done",
+    "priority": "P1",
+    "assignee": "nikhil.k@company.internal",
+    "updated_at": "2026-10-03T14:00:00Z",
+    "comments": [
+      "Verified 29/30 adversarial payloads blocked in GitHub Actions workflow."
+    ],
+    "url": "https://jira.company.internal/browse/JIRA-1055"
+  },
+  {
+    "key": "JIRA-1060",
+    "project": "APOLLO",
+    "summary": "Execute staging-2 DBA dry run for migration 042",
+    "description": "Validate lock-ordering patch on staging-2 cluster with synthetic auth write traffic prior to production rollout.",
+    "status": "Done",
+    "priority": "P0",
+    "assignee": "DBA-Core",
+    "updated_at": "2026-10-05T11:05:00Z",
+    "comments": [
+      "Dry run passed in 1.4 seconds with zero blocked auth queries."
+    ],
+    "url": "https://jira.company.internal/browse/JIRA-1060"
+  },
+  {
+    "key": "JIRA-1064",
+    "project": "MERIDIAN",
+    "summary": "Audit 4-tier LLM failover latency under Groq 429 simulation",
+    "description": "Benchmark automatic failover from Groq Llama 3.3 70B to Gemini 2.5 Flash and local Meridian-3B-QLoRA when 429 Too Many Requests occurs.",
+    "status": "In Progress",
+    "priority": "P2",
+    "assignee": "nikhil.k@company.internal",
+    "updated_at": "2026-10-05T08:30:00Z",
+    "comments": [
+      "Semantic cache hit returns verified response in 64ms with 0 cloud API calls."
+    ],
+    "url": "https://jira.company.internal/browse/JIRA-1064"
+  }
+]
