@@ -5,6 +5,15 @@ from src.guardrails.injection import (
     PromptInjectionScanner,
     sanitize_retrieved_context,
 )
+from src.guardrails.nli_verifier import (
+    DebertaNLIScorer,
+    NLIScorer,
+    OutputCitationVerifier,
+    TokenOverlapNLIScorer,
+    build_hitl_approval_payload,
+    extract_citations,
+    split_sentences,
+)
 from src.guardrails.pii import PIIRedactor
 from src.guardrails.schemas import (
     ClaimVerification,
@@ -22,16 +31,23 @@ from src.guardrails.schemas import (
 __all__ = [
     "ClaimVerification",
     "ContextSanitizationResult",
+    "DebertaNLIScorer",
     "HITLActionRequest",
     "HITLDecision",
     "InjectionScanResult",
     "InputGuardrail",
     "InputGuardrailResult",
     "NLIScore",
+    "NLIScorer",
+    "OutputCitationVerifier",
     "OutputGuardrailResult",
     "PIIRedactionResult",
     "PIIRedactor",
     "PromptInjectionScanner",
     "RedactedEntity",
+    "TokenOverlapNLIScorer",
+    "build_hitl_approval_payload",
+    "extract_citations",
     "sanitize_retrieved_context",
+    "split_sentences",
 ]

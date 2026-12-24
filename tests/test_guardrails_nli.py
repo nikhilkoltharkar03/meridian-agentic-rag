@@ -1,0 +1,120 @@
+"""Unit tests for Layer 3 sentence splitting, citation NLI verification, and HITL helper."""
+
+import pytest
+
+from src.guardrails.nli_verifier import (
+    OutputCitationVerifier,
+    TokenOverlapNLIScorer,
+    build_hitl_approval_payload,
+    extract_citations,
+    split_sentences,
+    strip_citation_tags,
+)
+from src.guardrails.schemas import NLIScore
+
+
+class _FakeNLIScorer:
+    """Deterministic scorer controlling entailment/contradiction by keyword."""
+
+    def score(self, premise: str, hypothesis: str) -> NLIScore:
+        lower = hypothesis.lower()
+        if "migration script 042" in lower:
+            return NLIScore(entailment=0.982, neutral=0.017, contradiction=0.001)
+        if "16:00 utc" in lower:
+            return NLIScore(entailment=0.965, neutral=0.033, contradiction=0.002)
+        if "rebooted at 2 am" in lower:
+            return NLIScore(entailment=0.08, neutral=0.05, contradiction=0.87)
+        return NLIScore(entailment=0.50, neutral=0.40, contradiction=0.10)
+
+
+def test_split_sentences_handles_versions_and_abbreviations() -> None:
+    """Keep version numbers, times, and abbreviations intact during sentence splitting."""
+    text = (
+        "Release v2.1 is delayed, e.g. due to lock timeout at 16:00 UTC [JIRA-1042]. "
+        "Patch passed staging-2 validation [GMAIL-892]."
+    )
+    parts = split_sentences(text)
+    assert len(parts) == 2
+    assert "v2.1" in parts[0]
+    assert "e.g." in parts[0]
+    assert extract_citations(parts[0]) == ["JIRA-1042"]
+    assert strip_citation_tags(parts[0]) == (
+        "Release v2.1 is delayed, e.g. due to lock timeout at 16:00 UTC."
+    )
+
+
+def test_output_verifier_passes_entailed_and_strips_hallucinated_claims() -> None:
+    """Retain entailed claims (>=0.95) and strip contradicted or fabricated citations."""
+    sources = {
+        "JIRA-1042": "Migration script 042 fails to acquire lock on users table.",
+        "GMAIL-892": "We will execute the production migration at 16:00 UTC today.",
+    }
+    response = (
+        "Migration script 042 fails to acquire lock on users table [JIRA-1042]. "
+        "The DBA team deploys the fix at 16:00 UTC [GMAIL-892]. "
+        "The cluster rebooted at 2 AM [JIRA-1042]. "
+        "A phantom ticket caused downtime [JIRA-9999]."
+    )
+    verifier = OutputCitationVerifier(scorer=_FakeNLIScorer(), entailment_threshold=0.95)
+    result = verifier.verify(response, sources)
+
+    assert result.passed is False
+    assert result.stripped_count == 2
+    assert "Migration script 042" in result.verified_text
+    assert "16:00 UTC" in result.verified_text
+    assert "rebooted at 2 AM" not in result.verified_text
+    assert "JIRA-9999" not in result.verified_text
+
+    statuses = [claim.status for claim in result.claims]
+    assert statuses == ["PASSED", "PASSED", "STRIPPED", "STRIPPED"]
+
+
+def test_output_verifier_passes_clean_response_and_handles_uncited() -> None:
+    """Return `passed=True` when all cited claims meet threshold."""
+    sources = {"JIRA-1042": "Migration script 042 fails to acquire lock."}
+    response = "Here is the summary. Migration script 042 fails to acquire lock [JIRA-1042]."
+    verifier = OutputCitationVerifier(scorer=_FakeNLIScorer(), entailment_threshold=0.95)
+    res = verifier.verify(response, sources)
+    assert res.passed is True
+    assert res.stripped_count == 0
+    assert res.average_entailment == pytest.approx(0.982)
+    assert "Here is the summary." in res.verified_text
+
+    strict_uncited = OutputCitationVerifier(
+        scorer=_FakeNLIScorer(), entailment_threshold=0.95, strip_uncited=True
+    )
+    res_strict = strict_uncited.verify(response, sources)
+    assert res_strict.passed is False
+    assert "Here is the summary." not in res_strict.verified_text
+
+
+def test_token_overlap_fallback_scorer() -> None:
+    """Verify deterministic fallback scorer yields high score on grounded claim."""
+    scorer = TokenOverlapNLIScorer()
+    premise = "Migration script 042 fails to acquire lock on users table."
+    good = scorer.score(premise, "Migration script 042 fails lock users table.")
+    assert good.entailment == 1.0
+    assert good.contradiction == 0.0
+
+    bad = scorer.score(premise, "Quantum satellites launched from Mars yesterday.")
+    assert bad.entailment == 0.0
+    assert bad.contradiction > 0.5
+
+
+def test_build_hitl_approval_payload_and_threshold_validation() -> None:
+    """Construct valid HITL payload and reject invalid thresholds."""
+    payload = build_hitl_approval_payload(
+        tool_name="jira_transition_issue",
+        target_id="JIRA-1042",
+        before_state={"status": "In Progress"},
+        proposed_state={"status": "Escalated / Blocked"},
+        reason="P0 Postgres lock timeout blocking Apollo v2.1.",
+    )
+    assert payload.tool_name == "jira_transition_issue"
+    assert payload.target_id == "JIRA-1042"
+    assert payload.proposed_state["status"] == "Escalated / Blocked"
+
+    with pytest.raises(ValueError, match="entailment_threshold"):
+        OutputCitationVerifier(scorer=_FakeNLIScorer(), entailment_threshold=1.2)
+    with pytest.raises(ValueError, match="max_contradiction"):
+        OutputCitationVerifier(scorer=_FakeNLIScorer(), max_contradiction=-0.1)

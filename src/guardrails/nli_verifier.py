@@ -1,0 +1,370 @@
+"""Layer 3 output guardrails: sentence-level NLI citation entailment and HITL payload builder."""
+
+import math
+import re
+from time import perf_counter
+from typing import Any, Protocol
+
+from src.guardrails.schemas import (
+    ClaimVerification,
+    HITLActionRequest,
+    NLIScore,
+    OutputGuardrailResult,
+)
+
+_CITATION_PATTERN = re.compile(r"\[([A-Z]+-\d+)\]")
+_ABBREVIATIONS = ("e.g.", "i.e.", "mr.", "mrs.", "ms.", "dr.", "vs.", "etc.")
+_STOPWORDS = frozenset(
+    {
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "by",
+        "for",
+        "from",
+        "in",
+        "is",
+        "it",
+        "of",
+        "on",
+        "or",
+        "that",
+        "the",
+        "to",
+        "was",
+        "will",
+        "with",
+    }
+)
+
+
+def extract_citations(text: str) -> list[str]:
+    """Extract unique inline `[SOURCE_ID]` citations in order of appearance.
+
+    Args:
+        text: Generated sentence or paragraph.
+
+    Returns:
+        Deduplicated list of source identifiers (e.g., `["JIRA-1042", "GMAIL-892"]`).
+    """
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for match in _CITATION_PATTERN.findall(text):
+        if match not in seen:
+            seen.add(match)
+            ordered.append(match)
+    return ordered
+
+
+def strip_citation_tags(sentence: str) -> str:
+    """Remove inline `[SOURCE_ID]` markers before NLI premise-hypothesis scoring."""
+    cleaned = _CITATION_PATTERN.sub("", sentence)
+    return re.sub(r"\s+([.,!?;:])", r"\1", re.sub(r"\s{2,}", " ", cleaned)).strip()
+
+
+def split_sentences(text: str) -> list[str]:
+    """Split prose into sentences while preserving decimals, versions, and abbreviations.
+
+    Args:
+        text: Synthesized assistant response text.
+
+    Returns:
+        Non-empty stripped sentence strings.
+    """
+    normalized = " ".join(text.split())
+    if not normalized:
+        return []
+
+    sentences: list[str] = []
+    start = 0
+    length = len(normalized)
+
+    for idx, ch in enumerate(normalized):
+        if ch not in ".!?":
+            continue
+        # Require whitespace after punctuation (or end of string) to split
+        if idx + 1 < length and normalized[idx + 1] != " ":
+            continue
+        segment = normalized[start : idx + 1].strip()
+        lower_seg = segment.lower()
+        if ch == "." and any(lower_seg.endswith(abbr) for abbr in _ABBREVIATIONS):
+            continue
+        if segment:
+            sentences.append(segment)
+        start = idx + 1
+
+    trailing = normalized[start:].strip()
+    if trailing:
+        sentences.append(trailing)
+    return sentences
+
+
+def _softmax(logits: list[float]) -> list[float]:
+    """Compute numerically stable softmax probabilities from raw logits."""
+    peak = max(logits)
+    exps = [math.exp(val - peak) for val in logits]
+    total = sum(exps)
+    return [val / total for val in exps]
+
+
+class NLIScorer(Protocol):
+    """Protocol for premise-hypothesis Natural Language Inference cross-encoders."""
+
+    def score(self, premise: str, hypothesis: str) -> NLIScore:
+        """Evaluate whether `premise` entails, contradicts, or is neutral to `hypothesis`."""
+        ...
+
+
+class DebertaNLIScorer:
+    """Lazy-loading `cross-encoder/nli-deberta-v3-small` NLI cross-encoder.
+
+    Reads `model.config.id2label` dynamically so label ordering is never assumed.
+    Uses ONNX backend when `use_onnx_int8=True` and optimum/onnxruntime are present.
+    """
+
+    def __init__(
+        self,
+        model_name: str = "cross-encoder/nli-deberta-v3-small",
+        *,
+        use_onnx_int8: bool = True,
+    ) -> None:
+        self.model_name = model_name
+        self.use_onnx_int8 = use_onnx_int8
+        self._model = None
+        self._label_map: dict[str, int] = {}
+
+    def _get_model(self):  # pragma: no cover - requires optional model weights
+        if self._model is not None:
+            return self._model
+        from sentence_transformers import CrossEncoder
+
+        backend = "onnx" if self.use_onnx_int8 else "torch"
+        try:
+            self._model = CrossEncoder(self.model_name, backend=backend)
+        except Exception:
+            self._model = CrossEncoder(self.model_name)
+
+        id2label = getattr(getattr(self._model, "model", None), "config", None)
+        mapping = getattr(id2label, "id2label", None) or {
+            0: "contradiction",
+            1: "entailment",
+            2: "neutral",
+        }
+        self._label_map = {str(label).lower(): int(idx) for idx, label in mapping.items()}
+        return self._model
+
+    def score(self, premise: str, hypothesis: str) -> NLIScore:  # pragma: no cover
+        """Run DeBERTa NLI inference on a single `(premise, hypothesis)` pair."""
+        model = self._get_model()
+        raw_logits = [float(x) for x in model.predict([(premise, hypothesis)])[0]]
+        probs = _softmax(raw_logits)
+        return NLIScore(
+            entailment=probs[self._label_map.get("entailment", 1)],
+            neutral=probs[self._label_map.get("neutral", 2)],
+            contradiction=probs[self._label_map.get("contradiction", 0)],
+        )
+
+
+class TokenOverlapNLIScorer:
+    """Lightweight deterministic fallback scorer for fast offline tests.
+
+    Note:
+        Production evaluations should inject `DebertaNLIScorer` for true neural
+        entailment and contradiction detection.
+    """
+
+    def score(self, premise: str, hypothesis: str) -> NLIScore:
+        """Estimate entailment from content-token recall against `premise`."""
+        token_re = re.compile(r"[a-z0-9]+(?:[-:][a-z0-9]+)*")
+        hyp_tokens = [t for t in token_re.findall(hypothesis.lower()) if t not in _STOPWORDS]
+        prem_tokens = set(token_re.findall(premise.lower()))
+        if not hyp_tokens:
+            return NLIScore(entailment=0.0, neutral=1.0, contradiction=0.0)
+        matched = sum(1 for tok in hyp_tokens if tok in prem_tokens)
+        recall = matched / len(hyp_tokens)
+        entailment = min(1.0, recall)
+        contradiction = 0.0 if recall >= 0.3 else round(1.0 - recall, 4)
+        neutral = max(0.0, 1.0 - entailment - contradiction)
+        return NLIScore(
+            entailment=round(entailment, 4),
+            neutral=round(neutral, 4),
+            contradiction=round(contradiction, 4),
+        )
+
+
+class OutputCitationVerifier:
+    """Layer 3 verifier ensuring every cited sentence is entailed by its source."""
+
+    def __init__(
+        self,
+        scorer: NLIScorer,
+        *,
+        entailment_threshold: float = 0.95,
+        max_contradiction: float = 0.25,
+        strip_uncited: bool = False,
+    ) -> None:
+        """Initialize the output verifier.
+
+        Args:
+            scorer: NLI scorer implementing the `NLIScorer` protocol.
+            entailment_threshold: Minimum entailment probability to keep a cited claim.
+            max_contradiction: Maximum allowed contradiction probability before stripping.
+            strip_uncited: When `True`, drops sentences without inline `[SOURCE_ID]` tags.
+
+        Raises:
+            ValueError: If thresholds lie outside `[0.0, 1.0]`.
+        """
+        if not 0.0 <= entailment_threshold <= 1.0:
+            raise ValueError(
+                f"entailment_threshold must be in [0.0, 1.0], got {entailment_threshold}."
+            )
+        if not 0.0 <= max_contradiction <= 1.0:
+            raise ValueError(f"max_contradiction must be in [0.0, 1.0], got {max_contradiction}.")
+        self.scorer = scorer
+        self.entailment_threshold = entailment_threshold
+        self.max_contradiction = max_contradiction
+        self.strip_uncited = strip_uncited
+
+    def verify(
+        self,
+        response_text: str,
+        sources_by_id: dict[str, str],
+    ) -> OutputGuardrailResult:
+        """Verify every sentence of `response_text` against `sources_by_id`.
+
+        Args:
+            response_text: Synthesized assistant output containing inline `[SOURCE_ID]` tags.
+            sources_by_id: Mapping of source ID (e.g. `JIRA-1042`) to source passage text.
+
+        Returns:
+            `OutputGuardrailResult` containing filtered verified prose and per-claim audit.
+        """
+        start_time = perf_counter()
+        sentences = split_sentences(response_text)
+        claims: list[ClaimVerification] = []
+        kept_sentences: list[str] = []
+        cited_scores: list[float] = []
+        stripped_count = 0
+
+        for sentence in sentences:
+            citations = extract_citations(sentence)
+            if not citations:
+                status = "STRIPPED" if self.strip_uncited else "UNCITED"
+                claims.append(
+                    ClaimVerification(
+                        sentence=sentence,
+                        citations=[],
+                        status=status,
+                        reason="No inline citation tag present.",
+                    )
+                )
+                if self.strip_uncited:
+                    stripped_count += 1
+                else:
+                    kept_sentences.append(sentence)
+                continue
+
+            valid_sources = [cid for cid in citations if cid in sources_by_id]
+            if not valid_sources:
+                stripped_count += 1
+                cited_scores.append(0.0)
+                claims.append(
+                    ClaimVerification(
+                        sentence=sentence,
+                        citations=citations,
+                        status="STRIPPED",
+                        entailment_score=0.0,
+                        contradiction_score=0.0,
+                        reason="Cited source ID not found in retrieved context.",
+                    )
+                )
+                continue
+
+            hypothesis = strip_citation_tags(sentence)
+            best_source_id = valid_sources[0]
+            best_score = NLIScore(entailment=0.0, neutral=1.0, contradiction=0.0)
+            for source_id in valid_sources:
+                candidate = self.scorer.score(sources_by_id[source_id], hypothesis)
+                if candidate.entailment > best_score.entailment:
+                    best_score = candidate
+                    best_source_id = source_id
+
+            cited_scores.append(best_score.entailment)
+            is_entailed = (
+                best_score.entailment >= self.entailment_threshold
+                and best_score.contradiction < self.max_contradiction
+            )
+            if is_entailed:
+                kept_sentences.append(sentence)
+                claims.append(
+                    ClaimVerification(
+                        sentence=sentence,
+                        citations=citations,
+                        status="PASSED",
+                        best_source_id=best_source_id,
+                        entailment_score=round(best_score.entailment, 4),
+                        contradiction_score=round(best_score.contradiction, 4),
+                        reason="Entailed by cited source.",
+                    )
+                )
+            else:
+                stripped_count += 1
+                claims.append(
+                    ClaimVerification(
+                        sentence=sentence,
+                        citations=citations,
+                        status="STRIPPED",
+                        best_source_id=best_source_id,
+                        entailment_score=round(best_score.entailment, 4),
+                        contradiction_score=round(best_score.contradiction, 4),
+                        reason=(
+                            f"Below entailment gate ({best_score.entailment:.2f} < "
+                            f"{self.entailment_threshold:.2f}) or contradiction detected."
+                        ),
+                    )
+                )
+
+        avg_entailment = sum(cited_scores) / len(cited_scores) if cited_scores else 1.0
+        elapsed_ms = round((perf_counter() - start_time) * 1000.0, 2)
+
+        return OutputGuardrailResult(
+            passed=stripped_count == 0,
+            verified_text=" ".join(kept_sentences).strip(),
+            average_entailment=round(avg_entailment, 4),
+            threshold=self.entailment_threshold,
+            claims=claims,
+            stripped_count=stripped_count,
+            latency_ms=elapsed_ms,
+        )
+
+
+def build_hitl_approval_payload(
+    tool_name: str,
+    target_id: str,
+    before_state: dict[str, Any],
+    proposed_state: dict[str, Any],
+    reason: str,
+) -> HITLActionRequest:
+    """Build a structured HITL approval payload for LangGraph `interrupt()`.
+
+    Args:
+        tool_name: Mutating MCP tool name (e.g., `jira_transition_issue`).
+        target_id: Identifier of the affected external resource (e.g., `JIRA-1042`).
+        before_state: Current state snapshot prior to mutation.
+        proposed_state: Proposed changes requiring human approval.
+        reason: Concise explanation shown to the human reviewer.
+
+    Returns:
+        Validated `HITLActionRequest`.
+    """
+    return HITLActionRequest(
+        tool_name=tool_name,
+        target_id=target_id,
+        before_state=before_state,
+        proposed_state=proposed_state,
+        reason=reason,
+    )
