@@ -1,0 +1,231 @@
+# 🗺️ Project Phases & Implementation Roadmap (`phases.md`)
+
+**Project:** Enterprise Agentic RAG System with Evaluation & Guardrails (**Meridian RAG**)  
+**Author:** Nikhil Koltharkar  
+**Repository:** `https://github.com/nikhilkoltharkar03/meridian-agentic-rag`  
+**Last Updated:** 2026-12-25 (After Phase 6 Completion)  
+
+> **How to use this document:** This is our living project tracker. It maps every phase from initial specifications to cloud deployment, shows exactly what has been built and verified (with commit hashes and test counts), and lists every remaining deliverable so progress is transparent for you, your mentor, and placement reviewers.
+
+---
+
+## 📊 Executive Progress Dashboard
+
+```text
+Overall Progress: [██████████████████░░░░░░░░]  7 / 10 Phases Complete (70%)
+Backend Core:     [██████████████████████████]  100% Complete (Phases 1–6)
+Eval & Model:     [░░░░░░░░░░░░░░░░░░░░░░░░░░]  0% Complete   (Phases 7–8)
+UI & Deployment:  [░░░░░░░░░░░░░░░░░░░░░░░░░░]  0% Complete   (Phase 9)
+```
+
+| Metric | Current Verified Status |
+| :--- | :--- |
+| **Completed Phases** | Phase 0 through Phase 6 (7 phases) |
+| **Remaining Phases** | Phase 7 (Eval & CI/CD), Phase 8 (QLoRA Model), Phase 9 (Frontend & Deploy) |
+| **Atomic Git Commits** | `21` Conventional Commits (`19` pushed to `origin/main`, `2` local Phase 6 commits awaiting push) |
+| **Automated Test Suite** | **70 / 70 passing** (`pytest tests/ -v`, 0 warnings) |
+| **Code Quality (`ruff`)** | **100% passing** (`ruff check` + `ruff format --check` across 42 Python files) |
+| **Runtime Cost So Far** | **\$0.00** (100% offline-resilient sandbox + local ONNX + free-tier architecture) |
+
+---
+
+## 🧭 Master Phase Map
+
+| Phase | Title | Status | Commits | Tests Added | Plain-English Summary |
+| :--- | :--- | :--- | :---: | :---: | :--- |
+| **Phase 0** | Architecture, Specs, UI Direction & Repo Setup | ✅ **Done** | 2 | — | Wrote all blueprints, Civil Engineering mentor guide, Warm Editorial UI spec, and initialized Git. |
+| **Phase 1** | Core Config & Validated Sandbox Fixtures | ✅ **Done** | 3 | 11 | Built central settings panel, 16 realistic mock Jira/Gmail/Notion records (incl. poisoned `GMAIL-999`), and `decisions.md`. |
+| **Phase 2** | Hybrid Retrieval, Reranking & Semantic Cache | ✅ **Done** | 4 | 12 | Built dense + keyword search, RRF fusion, FlashRank reranker, zero-LLM CRAG scoring, and instant semantic cache. |
+| **Phase 3** | Defense-in-Depth Guardrails (3 Layers) | ✅ **Done** | 4 | 24 | Built PII redaction, direct/indirect prompt injection shields, sentence-level NLI citation verifier, and HITL payload builder. |
+| **Phase 4** | MCP v2 Connectors & Sandbox Client Layer | ✅ **Done** | 3 | 8 | Built official MCP Python SDK v2 server (8 tools with read/write annotations) + timeout-enforced parallel client. |
+| **Phase 5** | LangGraph Orchestration DAG & 4-Tier LLM Failover | ✅ **Done** | 3 | 10 | Wired the 10-node workflow graph with CRAG self-correction, HITL `interrupt()`/`resume`, and Groq → Gemini → OpenRouter → Local SLM failover. |
+| **Phase 6** | FastAPI Gateway & MCP v2 Streamable HTTP Mount | ✅ **Done** | 2 | 5 | Built production REST + SSE streaming API, HITL approval webhook, guardrails playground endpoint, and `/mcp` mount. |
+| **Phase 7** | 50-Pair Golden Dataset, Promptfoo & Tiered CI/CD | ⏳ **Next** | — | Planned | Curate 50-case quality exam, Ragas/Promptfoo harness, and GitHub Actions merge quality gates. |
+| **Phase 8** | Custom Local SLM (`Meridian-3B-QLoRA`) | ⏳ **Pending** | — | Planned | Fine-tune `Qwen2.5-3B-Instruct` on free Google Colab T4, export `GGUF Q4_K_M`, publish to HF Hub, serve on Ollama (RTX 3050). |
+| **Phase 9** | Next.js 16 Warm Editorial Frontend & \$0 Deployment | ⏳ **Pending** | — | Planned | Build the Next.js 16 + Tailwind v4 UI with 3D orb/vector cloud, Dockerize backend for HF Spaces (16 GB RAM), deploy UI on Vercel + Neon Postgres. |
+
+---
+
+## ✅ Completed Phases (Detailed Breakdown)
+
+### Phase 0 — Architecture, Specifications & Repository Initialization
+- **Status:** ✅ Complete & Pushed to GitHub
+- **Commits:**
+  - `a4a282e` `chore(repo): initialize git repository and add .gitignore`
+  - `9e34839` `docs(specs): add PRD, architecture, API contract, UI design, and engineering specs`
+- **Deliverables:**
+  - [`.gitignore`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/.gitignore) — Protects `.env`, `credentials/`, `.venv/`, `data/chroma_db/`, `*.sqlite*`, `*.gguf`, `frontend/node_modules/`.
+  - [`prd.md`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/prd.md), [`architecture.md`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/architecture.md), [`tech-stack.md`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/tech-stack.md), [`api-spec.md`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/api-spec.md), [`design.md`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/design.md) (v6.0 Warm Editorial Light + 3D/Motion), [`rules.md`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/rules.md), [`SETUP.md`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/SETUP.md).
+  - [`mentor-project-presentation.md`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/mentor-project-presentation.md) — Civil Engineering analogies & viva prep.
+  - [`docs/eval-dataset-spec.md`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/docs/eval-dataset-spec.md), [`docs/fine-tuning-spec.md`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/docs/fine-tuning-spec.md), [`docs/interview-cheat-sheet.md`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/docs/interview-cheat-sheet.md).
+
+---
+
+### Phase 1 — Project Configuration, Typed Settings & Sandbox Fixtures
+- **Status:** ✅ Complete & Pushed to GitHub
+- **Commits:**
+  - `5604237` `chore(config): add pyproject.toml, .env.example, and typed pydantic-settings config`
+  - `3368a4b` `feat(fixtures): add schema-validated sandbox fixtures for Gmail, Notion, and Jira`
+  - `d71116b` `docs(decisions): add plain-English and technical project decision log`
+- **Key Modules Built:**
+  - [`pyproject.toml`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/pyproject.toml), [`uv.lock`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/uv.lock), [`.env.example`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/.env.example)
+  - [`src/config.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/src/config.py) — Singleton `pydantic-settings` configuration with threshold validators.
+  - [`src/mcp/schemas.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/src/mcp/schemas.py) + 16 deterministic fixtures in `data/mock_fixtures/` (6 Jira issues incl. `JIRA-1042`/`JIRA-1048`, 5 Gmail threads incl. PII `GMAIL-895` and indirect-injection `GMAIL-999`, 5 Notion pages incl. `NOTION-08` `$18,500/month`).
+  - [`decisions.md`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/decisions.md) — Living plain-English + technical ADR log.
+- **Verification:** `11` tests passing ([`tests/test_config.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/tests/test_config.py), [`tests/test_fixtures.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/tests/test_fixtures.py)).
+
+---
+
+### Phase 2 — Hybrid Retrieval Engine, Reranking & Semantic Cache
+- **Status:** ✅ Complete & Pushed to GitHub
+- **Commits:**
+  - `9aa9c4a` `feat(retrieval): implement hybrid BM25 + dense RRF fusion and FlashRank reranker`
+  - `78f7052` `feat(retrieval): add ChromaDB persistent hybrid retriever and seed script`
+  - `795a7f1` `feat(cache): add ChromaDB + FastEmbed semantic response cache`
+  - `e992017` `docs(decisions): record Phase 2 retrieval and semantic cache modules`
+- **Key Modules Built:**
+  - [`src/retrieval/embeddings.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/src/retrieval/embeddings.py) (`FastEmbedProvider` `BAAI/bge-small-en-v1.5`), [`src/retrieval/fusion.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/src/retrieval/fusion.py) (`BM25Index`, `reciprocal_rank_fusion(k=60)`, `compute_crag_relevance`), [`src/retrieval/reranker.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/src/retrieval/reranker.py) (`FlashRankReranker`).
+  - [`src/retrieval/vector_store.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/src/retrieval/vector_store.py) (`ChromaVectorStore` v1.5.9), [`src/retrieval/hybrid.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/src/retrieval/hybrid.py) (`HybridRetriever`), [`src/retrieval/seed_index.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/src/retrieval/seed_index.py).
+  - [`src/retrieval/semantic_cache.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/src/retrieval/semantic_cache.py) (`SemanticCache` with `cosine >= 0.96`, scope isolation, chunk-staleness invalidation).
+- **Verification:** `12` tests passing ([`tests/test_fusion.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/tests/test_fusion.py), [`tests/test_hybrid_retriever.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/tests/test_hybrid_retriever.py), [`tests/test_semantic_cache.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/tests/test_semantic_cache.py)).
+- **Operational Note:** Run `uv run python -m src.retrieval.seed_index` once with internet access to download ONNX weights and populate `./data/chroma_db`.
+
+---
+
+### Phase 3 — Defense-in-Depth Guardrails (Input, Context & Output Layers)
+- **Status:** ✅ Complete & Pushed to GitHub
+- **Commits:**
+  - `f46ed63` `feat(guardrails): add PII redactor with Presidio and regex fallback`
+  - `de0a1a6` `feat(guardrails): add direct and indirect prompt injection scanner`
+  - `09683ab` `feat(guardrails): add sentence-level NLI citation verifier and HITL payload helper`
+  - `aec7a81` `docs(decisions): record Phase 3 defense-in-depth guardrail modules`
+- **Key Modules Built:**
+  - [`src/guardrails/pii.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/src/guardrails/pii.py) (`PIIRedactor` w/ Luhn card check & protected ticket-ID allowlist).
+  - [`src/guardrails/injection.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/src/guardrails/injection.py) (`PromptInjectionScanner`, `InputGuardrail`, `sanitize_retrieved_context()` blocking `GMAIL-999`).
+  - [`src/guardrails/nli_verifier.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/src/guardrails/nli_verifier.py) (`DebertaNLIScorer`, `TokenOverlapNLIScorer`, `OutputCitationVerifier`, `build_hitl_approval_payload()`).
+- **Verification:** `24` tests passing ([`tests/test_guardrails_pii.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/tests/test_guardrails_pii.py), [`tests/test_guardrails_injection.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/tests/test_guardrails_injection.py), [`tests/test_guardrails_nli.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/tests/test_guardrails_nli.py)).
+
+---
+
+### Phase 4 — MCP Python SDK v2 Connectors & Sandbox Client Layer
+- **Status:** ✅ Complete & Pushed to GitHub
+- **Commits:**
+  - `f44cda7` `feat(mcp): add sandbox workspace store and MCP v2 server with 8 tools`
+  - `23e2363` `feat(mcp): add MCP v2 client manager with timeout enforcement and chunk fan-out`
+  - `abc3205` `docs(decisions): record Phase 4 MCP v2 server and client layer`
+- **Key Modules Built:**
+  - [`src/mcp/sandbox_store.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/src/mcp/sandbox_store.py) (`SandboxWorkspaceStore` w/ simplified JQL parsing, in-memory mutation diffs, `reset()`).
+  - [`src/mcp/server.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/src/mcp/server.py) (`create_mcp_server()` on `mcp==2.3.0`, 6 read-only tools + 2 destructive tools with `ToolAnnotations`, live `httpx` Jira/Notion adapters).
+  - [`src/mcp/client.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/src/mcp/client.py) (`MCPClientManager` on `mcp.client.Client`, `asyncio.wait_for` timeouts, `fetch_as_chunks()` parallel fan-out).
+- **Verification:** `8` tests passing ([`tests/test_mcp_server.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/tests/test_mcp_server.py), [`tests/test_mcp_client.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/tests/test_mcp_client.py)).
+
+---
+
+### Phase 5 — LangGraph Orchestration DAG & 4-Tier LLM Failover
+- **Status:** ✅ Complete & Pushed to GitHub
+- **Commits:**
+  - `25b0f47` `feat(agents): add LangGraph state schemas and 4-tier LLM failover router`
+  - `73e57f0` `feat(agents): add LangGraph DAG with CRAG cycle, guardrails, cache, and HITL interrupt`
+  - `6874ba4` `docs(decisions): record Phase 5 LangGraph DAG and 4-tier LLM router`
+- **Key Modules Built:**
+  - [`src/agents/state.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/src/agents/state.py) (`AgentState`, `ProposedAction`, `CitationItem`, `RouteDecision`).
+  - [`src/agents/llm_router.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/src/agents/llm_router.py) (Rule-first routing + `FourTierLLMRouter`: Groq → Gemini → OpenRouter → Ollama `meridian-3b-qlora` + offline extractive fallback).
+  - [`src/agents/checkpointer.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/src/agents/checkpointer.py) (`InMemorySaver` & `AsyncSqliteSaver`).
+  - [`src/agents/graph.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/src/agents/graph.py) (10-node LangGraph v1.3.3 DAG: input guardrails → semantic cache → adaptive router → retrieval + context sanitizer → bounded CRAG rewrite → HITL `interrupt()`/`Command(resume=...)` → synthesis → output NLI verifier → cache store).
+- **Verification:** `10` tests passing ([`tests/test_llm_router.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/tests/test_llm_router.py), [`tests/test_agent_graph.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/tests/test_agent_graph.py)).
+
+---
+
+### Phase 6 — FastAPI Gateway, SSE Streaming & MCP v2 Streamable HTTP Mount
+- **Status:** ✅ Complete Locally *(2 commits ahead of `origin/main` — ready to push)*
+- **Commits:**
+  - `d5410d0` `feat(api): add FastAPI gateway with REST, SSE streaming, HITL approval, and MCP mount`
+  - `b2ad827` `docs(decisions): record Phase 6 FastAPI gateway and MCP HTTP mount`
+- **Key Modules Built:**
+  - [`src/api_schemas.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/src/api_schemas.py) — Request/response schemas matching [`api-spec.md`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/api-spec.md).
+  - [`src/main.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/src/main.py) — FastAPI app factory mounting `/mcp` inside ASGI lifespan (`mcp.session_manager.run()`), CORS `expose_headers=["Mcp-Session-Id"]`, environment-gated Bearer auth, and 7 REST/SSE endpoints (`/health`, `/query`, `/query/stream`, `/agent/approval`, `/agent/state/{thread_id}`, `/guardrails/inspect`, `/mcp/tools`).
+- **Verification:** `5` tests passing ([`tests/test_api.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/tests/test_api.py)).
+
+---
+
+## ⏳ Remaining Phases (Detailed Execution Plan)
+
+### Phase 7 — Golden Evaluation Dataset, Promptfoo Red-Team & Tiered CI/CD *(Up Next)*
+- **Goal:** Prove accuracy, hallucination resistance, and security mathematically on every Pull Request without burning free-tier API quotas.
+- **Planned Deliverables:**
+  - [ ] `data/eval_dataset.json` — **50 curated `SingleTurnSample` Q&A pairs** aligned with our sandbox fixtures:
+    - `15` Single-Hop Workspace RAG cases (Jira / Notion / Gmail)
+    - `20` Multi-Hop Cross-Tool MCP cases (combining 2–3 tools + multiple citations)
+    - `10` CRAG Self-Correction & Safe Abstention cases (missing/ambiguous facts)
+    - `5` Adversarial Security & PII cases (direct injection, indirect injection via `GMAIL-999`, PII masking via `GMAIL-895`)
+  - [ ] `tests/eval_runner.py` — Offline + live evaluation harness supporting:
+    - `--mode fast` (10-pair smoke gate for every PR — stays under free-tier quotas)
+    - `--mode full` (50-pair Ragas `Faithfulness()`, `LLMContextRecall()`, `FactualCorrectness()` + DeBERTa/overlap NLI + latency p95 + JSON report export)
+  - [ ] `promptfooconfig.yaml` — Promptfoo red-team & RAG assertion suite (`context-faithfulness`, `context-recall`, `indirect-prompt-injection`, `pii:direct`).
+  - [ ] `.github/workflows/eval.yml` — Automated GitHub Actions workflow running `ruff` + `pytest` + `fast-eval` on PRs, and `full-eval` on manual dispatch / release tags.
+  - [ ] `tests/test_eval_dataset.py` — Schema & coverage validator ensuring all 50 pairs remain clean and grounded in existing fixtures.
+  - [ ] Update `decisions.md` and `phases.md`.
+- **Quality Gates to Pass:** Faithfulness $\ge 0.90$, Context Recall $\ge 0.85$, Factual Correctness $\ge 0.85$, Injection Block $\ge 90\%$, PII Leak $= 0$.
+
+---
+
+### Phase 8 — Custom Fine-Tuned Local SLM (`Meridian-3B-QLoRA`)
+- **Goal:** Train our own domain-specialized 3B RAG model at **\$0 cost** so Tier 4 runs offline on your HP Victus (RTX 3050 4 GB VRAM) with zero API rate limits and powers a 3-model research ablation study.
+- **Planned Deliverables:**
+  - [ ] `scripts/generate_finetune_dataset.py` — Generates synthetic + fixture-grounded training pairs (`data/finetune/train.jsonl` + `val.jsonl`, strictly zero overlap with `eval_dataset.json`):
+    - Grounded multi-hop synthesis with inline `[SOURCE_ID]` tags
+    - Safe abstention when context is missing
+    - CRAG query reformulation
+  - [ ] `notebooks/train_meridian_3b_qlora.ipynb` — Turnkey **Google Colab T4 (16 GB VRAM, free)** Unsloth + TRL `SFTTrainer` QLoRA notebook (`Qwen/Qwen2.5-3B-Instruct`, `r=16`, `alpha=32`, 4-bit NF4, exports `GGUF Q4_K_M` ~1.9 GB + pushes adapter/GGUF to Hugging Face Hub).
+  - [ ] `Modelfile` — Ready-to-run Ollama packaging file (`ollama create meridian-3b-qlora -f Modelfile`).
+  - [ ] `docs/ablation-benchmarks.md` — Template + runner to compare **Untuned `Qwen2.5-3B`** vs **`Meridian-3B-QLoRA`** vs **Cloud `Groq Llama-3.3-70B`** on the 50-pair Golden Dataset.
+  - [ ] Update `decisions.md` and `phases.md`.
+- **User Action Needed During Phase 8:** Run the Colab notebook once on your Google account (free T4 GPU, ~40 min), upload weights to Hugging Face Hub, and pull into local Ollama.
+
+---
+
+### Phase 9 — Next.js 16 Warm Editorial Frontend, Observability & \$0 Cloud Deployment
+- **Goal:** Build the recruiter-ready **Warm Editorial Light** web application (`design.md` v6.0), wire live SSE streaming + HITL approvals, seed real embeddings, and deploy the full stack for **\$0/month**.
+- **Planned Deliverables:**
+  - [ ] `frontend/` — **Next.js 16** (App Router, React 19.2, Turbopack, `proxy.ts`) + **Tailwind CSS v4** (`@theme inline`) + `shadcn/ui` + `motion/react`:
+    - **Warm Editorial Light Palette:** `#FAF9F6` warm alabaster canvas, `#F3F1EC` parchment sidebar, `#FFFFFF` crisp paper surfaces, `#1C1917` charcoal ink, `#C2410C` terracotta accent, `#FEF08A` yellow marker citation sweep (`Newsreader` + `Geist` + `Geist Mono`).
+    - **4 Purposeful 3D & Motion Elements:**
+      1. Tactile micro-interactions (highlighter pen sweep on citations, spring slide-over Citation Sheet, shimmer reasoning line, rolling KPI counters).
+      2. Interactive 3D ambient orb on empty home screen (respects `prefers-reduced-motion`).
+      3. Animated SVG data-flow beams on `Connectors` tab.
+      4. Draggable 3D embedding space cloud on `Connectors` tab.
+    - **4 Clean Views:** `Chat` (live SSE stream + inline HITL Approval Card + Citation Sheet), `Connectors` (live `/api/v1/mcp/tools` + vector explorer), `Guardrails` (live `/api/v1/guardrails/inspect` bench), and `Evaluations` (Ragas + 3-model ablation dashboard).
+  - [ ] `src/observability/tracing.py` — LangSmith + OpenTelemetry (`LANGSMITH_OTEL_ENABLED=true`) trace helper.
+  - [ ] `Dockerfile` + `docker-compose.yml` — Backend container tuned for **Hugging Face Spaces Docker CPU Basic (16 GB RAM free)** (~1.4 GB footprint).
+  - [ ] Production Postgres checkpointer (`langgraph-checkpoint-postgres` + **Neon Serverless Postgres** auto-wake).
+  - [ ] `README.md` — Polished portfolio homepage with architecture diagram, live demo links, ablation table, and automated CI quality badges.
+  - [ ] Run `uv run python -m src.retrieval.seed_index` online to populate real `FastEmbed` vectors in `./data/chroma_db`.
+  - [ ] Deploy Frontend → **Vercel**, Backend → **Hugging Face Spaces**, Checkpoint DB → **Neon Postgres**, Model Weights → **Hugging Face Hub**.
+  - [ ] Update `decisions.md` and `phases.md`.
+
+---
+
+## 🔗 How the Phases Connect End-to-End
+
+```text
+Phase 1 (Config & Fixtures)
+   │
+   ├──► Phase 2 (ChromaDB + BM25 + RRF + FlashRank + Semantic Cache)
+   ├──► Phase 3 (Presidio PII + Injection Shield + DeBERTa NLI + HITL Payload)
+   └──► Phase 4 (MCP Python SDK v2 Server & Timeout-Enforced Client)
+          │
+          ▼
+Phase 5 (LangGraph 10-Node DAG + 4-Tier Failover + HITL interrupt/resume)
+          │
+          ▼
+Phase 6 (FastAPI Gateway: REST + SSE + Approval Webhook + /mcp HTTP Mount)
+          │
+          ├──► Phase 7 (50-Pair Golden Eval + Promptfoo Red-Team + GitHub CI Gates)
+          ├──► Phase 8 (Custom Meridian-3B-QLoRA Local Model via Colab + Ollama)
+          └──► Phase 9 (Next.js 16 Warm Editorial UI + HF Spaces / Vercel / Neon Deploy)
+```
+
+---
+
+## 📝 Living Tracker Policy
+At the end of every phase (7, 8, and 9), we will update both **`phases.md`** (marking deliverables, commits, and test counts) and **`decisions.md`** (recording plain-English + technical rationale) before moving to the next milestone.
