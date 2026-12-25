@@ -1,0 +1,511 @@
+"""FastAPI application gateway: REST, SSE streaming, HITL approvals, and MCP v2 HTTP mount."""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Any
+from uuid import uuid4
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, StreamingResponse
+from langchain_core.messages import HumanMessage
+from langgraph.types import Command
+
+from src.agents import (
+    AgentDependencies,
+    CitationItem,
+    build_agent_graph,
+    build_default_dependencies,
+    create_checkpointer,
+)
+from src.api_schemas import (
+    ApprovalRequest,
+    ApprovalResponse,
+    CRAGMetadataPayload,
+    GuardrailInspectRequest,
+    GuardrailInspectResponse,
+    GuardrailStatusPayload,
+    HealthResponse,
+    MCPToolsResponse,
+    QueryRequest,
+    QueryResponse,
+    ThreadStateResponse,
+)
+from src.config import Settings, get_settings
+
+logger = logging.getLogger(__name__)
+APP_VERSION = "0.1.0"
+
+
+def _format_sse(event: str, data: dict[str, Any]) -> str:
+    """Serialize a Server-Sent Event frame with JSON payload."""
+    return f"event: {event}\ndata: {json.dumps(data, default=str)}\n\n"
+
+
+def _extract_pending_interrupt(result: dict[str, Any]) -> dict[str, Any] | None:
+    """Return the first pending LangGraph `interrupt()` payload, if present."""
+    interrupts = result.get("__interrupt__")
+    if not interrupts:
+        return None
+    first = interrupts[0]
+    value = getattr(first, "value", first)
+    return dict(value) if isinstance(value, dict) else {"value": value}
+
+
+def _build_guardrail_status(
+    state: dict[str, Any],
+    *,
+    paused: bool = False,
+) -> GuardrailStatusPayload:
+    injection_detected = bool(state.get("injection_detected", False))
+    entailment_passed = bool(state.get("entailment_passed", True))
+    stripped_count = int(state.get("stripped_claims_count", 0))
+    if injection_detected and not state.get("guardrail_allowed", True):
+        overall = "BLOCKED"
+    elif paused:
+        overall = "PAUSED_APPROVAL"
+    elif not entailment_passed or stripped_count > 0:
+        overall = "PARTIAL"
+    else:
+        overall = "PASSED"
+
+    return GuardrailStatusPayload(
+        injection_detected=injection_detected,
+        pii_redacted=bool(state.get("pii_redacted", False)),
+        masked_entities=list(state.get("masked_entities", [])),
+        blocked_chunk_ids=list(state.get("blocked_chunk_ids", [])),
+        context_pii_redacted_count=int(state.get("context_pii_redacted_count", 0)),
+        citation_entailment_passed=entailment_passed,
+        average_entailment=float(state.get("average_entailment", 1.0)),
+        stripped_claims_count=stripped_count,
+        overall_status=overall,
+    )
+
+
+def _build_crag_metadata(state: dict[str, Any]) -> CRAGMetadataPayload:
+    rewrite_attempts = int(state.get("rewrite_attempts", 0))
+    return CRAGMetadataPayload(
+        route=str(state.get("route", "RAG_SEARCH")),
+        sub_queries_generated=len(state.get("sub_queries", [])),
+        documents_retrieved=int(state.get("documents_retrieved_count", 0)),
+        average_relevance_score=float(state.get("average_relevance_score", 0.0)),
+        query_reformulation_triggered=rewrite_attempts > 0,
+        rewrite_attempts=rewrite_attempts,
+        cache_hit=bool(state.get("cache_hit", False)),
+        cache_similarity=state.get("cache_similarity"),
+        llm_tier_used=str(state.get("llm_tier_used", "")),
+        llm_model_used=str(state.get("llm_model_used", "")),
+        llm_fallback_triggered=bool(state.get("llm_fallback_triggered", False)),
+        node_trace=list(state.get("node_trace", [])),
+    )
+
+
+def _serialize_citations(raw_items: list[Any]) -> list[CitationItem]:
+    citations: list[CitationItem] = []
+    for item in raw_items:
+        if isinstance(item, CitationItem):
+            citations.append(item)
+        elif isinstance(item, dict):
+            citations.append(CitationItem.model_validate(item))
+    return citations
+
+
+def _verify_auth(
+    request: Request,
+    authorization: str | None = Header(default=None),
+) -> None:
+    """Enforce Bearer token authentication in production mode only."""
+    settings: Settings = request.app.state.settings
+    if settings.app_env != "production":
+        return
+    expected = f"Bearer {settings.api_bearer_token}"
+    if authorization != expected:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing or invalid Bearer token.",
+        )
+
+
+def create_app(
+    settings: Settings | None = None,
+    *,
+    deps: AgentDependencies | None = None,
+    checkpointer: Any | None = None,
+) -> FastAPI:
+    """Create and configure the Meridian Enterprise Agentic RAG FastAPI application.
+
+    Mounts the MCP Python SDK v2 Streamable HTTP server at `/mcp` and manages
+    both the LangGraph checkpointer and MCP `session_manager` inside the host
+    ASGI lifespan.
+
+    Args:
+        settings: Optional application `Settings`. Defaults to `get_settings()`.
+        deps: Optional pre-configured `AgentDependencies` (for testing/injection).
+        checkpointer: Optional pre-built LangGraph checkpointer (e.g., `InMemorySaver`).
+
+    Returns:
+        Configured `FastAPI` instance ready for Uvicorn or `TestClient`/`AsyncClient`.
+    """
+    active_settings = settings or get_settings()
+    active_deps = deps or build_default_dependencies(settings=active_settings)
+    mcp_server = active_deps.mcp_client.server
+    mcp_http_app = (
+        mcp_server.streamable_http_app(streamable_http_path="/") if mcp_server is not None else None
+    )
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        app.state.started_at = time.monotonic()
+        app.state.settings = active_settings
+        app.state.deps = active_deps
+
+        if checkpointer is not None:
+            app.state.graph = build_agent_graph(active_deps, checkpointer=checkpointer)
+            if mcp_server is not None:
+                async with mcp_server.session_manager.run():
+                    yield
+            else:
+                yield
+            return
+
+        async with create_checkpointer(active_settings) as managed_checkpointer:
+            app.state.graph = build_agent_graph(active_deps, checkpointer=managed_checkpointer)
+            if mcp_server is not None:
+                async with mcp_server.session_manager.run():
+                    yield
+            else:
+                yield
+
+    app = FastAPI(
+        title=active_settings.app_name,
+        version=APP_VERSION,
+        lifespan=lifespan,
+    )
+    app.state.settings = active_settings
+    app.state.deps = active_deps
+    app.state.started_at = time.monotonic()
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
+        expose_headers=["Mcp-Session-Id"],
+    )
+
+    if mcp_http_app is not None:
+        app.mount("/mcp", mcp_http_app)
+
+    @app.get("/api/v1/health", response_model=HealthResponse, tags=["system"])
+    async def health_check(request: Request) -> HealthResponse:
+        s: Settings = request.app.state.settings
+        d: AgentDependencies = request.app.state.deps
+        uptime = round(max(0.0, time.monotonic() - request.app.state.started_at), 2)
+        return HealthResponse(
+            status="healthy",
+            version=APP_VERSION,
+            uptime_seconds=uptime,
+            sandbox_mode=s.mcp_sandbox_mode,
+            checkpointer_type=s.checkpointer_type,
+            services={
+                "mcp_server": "mounted (/mcp)" if d.mcp_client.server else "remote",
+                "chromadb_retriever": "attached" if d.retriever is not None else "mcp_fallback",
+                "semantic_cache": "enabled" if d.semantic_cache is not None else "disabled",
+                "primary_llm": s.primary_llm_model,
+                "tier2_fallback_llm": s.gemini_tier1_flash_model,
+                "tier3_meta_fallback": s.openrouter_free_model,
+                "tier4_local_slm": s.local_slm_model,
+            },
+        )
+
+    @app.get(
+        "/api/v1/mcp/tools",
+        response_model=MCPToolsResponse,
+        tags=["mcp"],
+        dependencies=[Depends(_verify_auth)],
+    )
+    async def list_mcp_tools(request: Request) -> MCPToolsResponse:
+        s: Settings = request.app.state.settings
+        d: AgentDependencies = request.app.state.deps
+        tools = await d.mcp_client.list_tools()
+        return MCPToolsResponse(
+            server_name="meridian-enterprise-mcp",
+            sandbox_mode=s.mcp_sandbox_mode,
+            tools=tools,
+        )
+
+    @app.post(
+        "/api/v1/guardrails/inspect",
+        response_model=GuardrailInspectResponse,
+        tags=["guardrails"],
+        dependencies=[Depends(_verify_auth)],
+    )
+    async def inspect_guardrails(
+        payload: GuardrailInspectRequest,
+        request: Request,
+    ) -> GuardrailInspectResponse:
+        d: AgentDependencies = request.app.state.deps
+        input_result = d.input_guardrail.inspect(payload.text)
+        output_result = None
+        if payload.candidate_answer:
+            output_result = d.output_verifier.verify(
+                payload.candidate_answer, payload.sources_by_id
+            )
+        return GuardrailInspectResponse(
+            input_guardrail=input_result,
+            output_guardrail=output_result,
+        )
+
+    @app.post(
+        "/api/v1/query",
+        response_model=QueryResponse,
+        tags=["agent"],
+        dependencies=[Depends(_verify_auth)],
+    )
+    async def execute_query(
+        payload: QueryRequest,
+        request: Request,
+        x_thread_id: str | None = Header(default=None),
+    ) -> QueryResponse | JSONResponse:
+        graph = request.app.state.graph
+        thread_id = payload.thread_id or x_thread_id or f"thr_{uuid4().hex[:12]}"
+        start = time.perf_counter()
+
+        initial_state: dict[str, Any] = {
+            "raw_query": payload.query,
+            "messages": [HumanMessage(content=payload.query)],
+            "source_scope": list(payload.options.source_scope),
+            "bypass_cache": payload.options.bypass_cache,
+            "include_adversarial": payload.options.include_adversarial,
+            "node_trace": [],
+        }
+        config = {"configurable": {"thread_id": thread_id}}
+        result = await graph.ainvoke(initial_state, config=config)
+        latency_ms = round((time.perf_counter() - start) * 1000.0, 2)
+
+        if not result.get("guardrail_allowed", True):
+            return JSONResponse(
+                status_code=status.HTTP_403_FORBIDDEN,
+                content={
+                    "error": "SECURITY_VIOLATION",
+                    "message": "The provided query triggered input guardrail defenses.",
+                    "guardrail_category": "PROMPT_INJECTION",
+                    "thread_id": thread_id,
+                    "refusal_response": result.get(
+                        "refusal_response",
+                        "Request blocked by security guardrails.",
+                    ),
+                    "latency_ms": latency_ms,
+                },
+            )
+
+        pending = _extract_pending_interrupt(result)
+        if pending is not None:
+            return QueryResponse(
+                thread_id=thread_id,
+                status="PAUSED_WAITING_APPROVAL",
+                answer="Execution paused pending Human-in-the-Loop approval.",
+                citations=[],
+                guardrail_status=_build_guardrail_status(result, paused=True),
+                crag_metadata=_build_crag_metadata(result),
+                pending_action=pending,
+                latency_ms=latency_ms,
+            )
+
+        return QueryResponse(
+            thread_id=thread_id,
+            status="COMPLETED",
+            answer=str(result.get("verified_answer", "")),
+            citations=_serialize_citations(result.get("citations", [])),
+            guardrail_status=_build_guardrail_status(result),
+            crag_metadata=_build_crag_metadata(result),
+            pending_action=None,
+            latency_ms=latency_ms,
+        )
+
+    @app.post(
+        "/api/v1/query/stream",
+        tags=["agent"],
+        dependencies=[Depends(_verify_auth)],
+    )
+    async def stream_query(
+        payload: QueryRequest,
+        request: Request,
+        x_thread_id: str | None = Header(default=None),
+    ) -> StreamingResponse:
+        graph = request.app.state.graph
+        thread_id = payload.thread_id or x_thread_id or f"thr_{uuid4().hex[:12]}"
+        initial_state: dict[str, Any] = {
+            "raw_query": payload.query,
+            "messages": [HumanMessage(content=payload.query)],
+            "source_scope": list(payload.options.source_scope),
+            "bypass_cache": payload.options.bypass_cache,
+            "include_adversarial": payload.options.include_adversarial,
+            "node_trace": [],
+        }
+        config = {"configurable": {"thread_id": thread_id}}
+
+        async def event_generator() -> AsyncIterator[str]:
+            start = time.perf_counter()
+            yield _format_sse("stream_start", {"thread_id": thread_id})
+            try:
+                async for update in graph.astream(
+                    initial_state,
+                    config=config,
+                    stream_mode="updates",
+                ):
+                    for node_name, node_output in update.items():
+                        if node_name == "__interrupt__":
+                            interrupt_val = (
+                                getattr(node_output[0], "value", node_output[0])
+                                if isinstance(node_output, tuple | list) and node_output
+                                else node_output
+                            )
+                            yield _format_sse(
+                                "approval_required",
+                                {"thread_id": thread_id, "pending_action": interrupt_val},
+                            )
+                            continue
+
+                        summary: dict[str, Any] = {"node": node_name}
+                        if isinstance(node_output, dict):
+                            if "guardrail_allowed" in node_output:
+                                summary["guardrail_allowed"] = node_output["guardrail_allowed"]
+                                if not node_output["guardrail_allowed"]:
+                                    yield _format_sse(
+                                        "security_violation",
+                                        {
+                                            "thread_id": thread_id,
+                                            "refusal_response": node_output.get(
+                                                "refusal_response", ""
+                                            ),
+                                        },
+                                    )
+                            if "route" in node_output:
+                                summary["route"] = node_output["route"]
+                            if "cache_hit" in node_output:
+                                summary["cache_hit"] = node_output["cache_hit"]
+                            if "average_relevance_score" in node_output:
+                                summary["average_relevance_score"] = node_output[
+                                    "average_relevance_score"
+                                ]
+                            if "blocked_chunk_ids" in node_output:
+                                summary["blocked_chunk_ids"] = node_output["blocked_chunk_ids"]
+
+                        yield _format_sse("node_complete", summary)
+
+                        if isinstance(node_output, dict) and node_output.get("verified_answer"):
+                            answer_text = str(node_output["verified_answer"])
+                            for word in answer_text.split():
+                                yield _format_sse("token_stream", {"token": f"{word} "})
+
+                        if isinstance(node_output, dict) and node_output.get("citations"):
+                            for cit in _serialize_citations(node_output["citations"]):
+                                yield _format_sse(
+                                    "citation_verified",
+                                    {"citation": cit.model_dump()},
+                                )
+            except Exception as exc:
+                logger.exception("SSE stream error for thread %s", thread_id)
+                yield _format_sse("error", {"thread_id": thread_id, "detail": str(exc)})
+            finally:
+                latency_ms = round((time.perf_counter() - start) * 1000.0, 2)
+                yield _format_sse(
+                    "stream_end",
+                    {"thread_id": thread_id, "latency_ms": latency_ms},
+                )
+
+        return StreamingResponse(event_generator(), media_type="text/event-stream")
+
+    @app.post(
+        "/api/v1/agent/approval",
+        response_model=ApprovalResponse,
+        tags=["agent"],
+        dependencies=[Depends(_verify_auth)],
+    )
+    async def submit_approval(
+        payload: ApprovalRequest,
+        request: Request,
+    ) -> ApprovalResponse:
+        graph = request.app.state.graph
+        config = {"configurable": {"thread_id": payload.thread_id}}
+        snapshot = await graph.aget_state(config)
+        if snapshot is None or not snapshot.values:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Thread '{payload.thread_id}' was not found.",
+            )
+
+        has_pending = any(getattr(task, "interrupts", None) for task in snapshot.tasks)
+        if not has_pending:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Thread '{payload.thread_id}' is not paused waiting for approval.",
+            )
+
+        resume_payload = {
+            "decision": payload.decision,
+            "modified_payload": payload.modified_payload,
+            "reviewer": payload.reviewer,
+        }
+        resumed = await graph.ainvoke(Command(resume=resume_payload), config=config)
+        hitl_result = resumed.get("hitl_result") or {}
+        return ApprovalResponse(
+            thread_id=payload.thread_id,
+            status="REJECTED" if payload.decision == "REJECTED" else "RESUMED",
+            decision=payload.decision,
+            action_executed=hitl_result.get("tool_name"),
+            result=hitl_result,
+            answer=str(resumed.get("verified_answer", "")),
+            citations=_serialize_citations(resumed.get("citations", [])),
+        )
+
+    @app.get(
+        "/api/v1/agent/state/{thread_id}",
+        response_model=ThreadStateResponse,
+        tags=["agent"],
+        dependencies=[Depends(_verify_auth)],
+    )
+    async def get_thread_state(
+        thread_id: str,
+        request: Request,
+    ) -> ThreadStateResponse:
+        graph = request.app.state.graph
+        config = {"configurable": {"thread_id": thread_id}}
+        snapshot = await graph.aget_state(config)
+        if snapshot is None or not snapshot.values:
+            return ThreadStateResponse(thread_id=thread_id, state_status="NOT_FOUND")
+
+        pending_action: dict[str, Any] | None = None
+        for task in snapshot.tasks:
+            interrupts = getattr(task, "interrupts", None) or []
+            if interrupts:
+                val = getattr(interrupts[0], "value", interrupts[0])
+                pending_action = dict(val) if isinstance(val, dict) else {"value": val}
+                break
+
+        values = snapshot.values
+        state_status = (
+            "PAUSED_WAITING_APPROVAL"
+            if pending_action is not None
+            else ("COMPLETED" if values.get("verified_answer") else "IDLE")
+        )
+        return ThreadStateResponse(
+            thread_id=thread_id,
+            state_status=state_status,
+            pending_action=pending_action,
+            messages_count=len(values.get("messages", [])),
+            last_answer=values.get("verified_answer"),
+            last_checkpoint_timestamp=getattr(snapshot, "created_at", None),
+        )
+
+    return app
+
+
+app = create_app()
