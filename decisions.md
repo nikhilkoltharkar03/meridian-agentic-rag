@@ -225,6 +225,24 @@ Every file currently in the repository has a clear, single responsibility:
 - **`known-third-party = ["mcp"]` in `pyproject.toml`:** Prevents `ruff` isort from confusing the external `mcp` SDK with our local `src/mcp/` package.
 - **Adversarial Opt-In (`include_adversarial=False` by default):** Keeps normal demos clean while letting red-team and CI tests explicitly pull `GMAIL-999` through the real MCP tool pipeline to prove `sanitize_retrieved_context()` blocks it.
 
+### 7. LangGraph Orchestration DAG & 4-Tier LLM Failover (Phase 5)
+| File | Plain-English Purpose | Technical Role |
+| :--- | :--- | :--- |
+| [`src/agents/__init__.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/src/agents/__init__.py) | Exports our agent workflow, state definitions, checkpointer, and AI failover router cleanly. | Public package exports for `src.agents`. |
+| [`src/agents/state.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/src/agents/state.py) | Strict blueprint of everything the AI assistant remembers and reports during a single question (safety checks, search scores, citations, approval status, and model used). | `AgentState` (`TypedDict` w/ `Annotated[list[AnyMessage], add_messages]`), `ProposedAction`, `CitationItem`, and `RouteDecision`. |
+| [`src/agents/llm_router.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/src/agents/llm_router.py) | Routes obvious questions with **0 AI calls** and automatically switches between 4 backup AI engines (**Groq → Gemini → OpenRouter → Local `Meridian-3B-QLoRA`**) if any free limit runs out. | `extract_source_scope()`, `classify_query_deterministic()`, `LangChainTierAdapter`, `FourTierLLMRouter`, and `synthesize_offline_grounded_fallback()`. |
+| [`src/agents/checkpointer.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/src/agents/checkpointer.py) | Saves paused conversations safely so a Human Approval request survives refreshes and server restarts. | `create_checkpointer()` async context manager supporting `InMemorySaver`, `AsyncSqliteSaver`, and Phase 9 `postgres` guard. |
+| [`src/agents/graph.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/src/agents/graph.py) | The complete 10-step assembly line wiring safety shields, instant cache, search, self-correction, Human Approval pause/resume, AI answer writing, and citation fact-checking into one predictable diagram. | `build_agent_graph()` & `build_default_dependencies()` using LangGraph v1.3.3 `StateGraph`, bounded CRAG rewrite loop (`max=1`), `sanitize_retrieved_context()`, `interrupt()`/`Command(resume=...)`, `OutputCitationVerifier`, and `SemanticCache`. |
+| [`tests/test_llm_router.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/tests/test_llm_router.py) | 4 automated checks confirming smart `@source` routing, automatic 429/timeout failover across tiers, local SLM priority, and offline extractive fallback. | Pytest suite for deterministic routing and `FourTierLLMRouter`. |
+| [`tests/test_agent_graph.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/tests/test_agent_graph.py) | 6 end-to-end automated checks proving attacks stop before the AI, `GMAIL-999` is blocked, fake claims are stripped, CRAG rewrites at most once, Human Approval pauses/resumes Jira updates safely, and repeated questions hit cache with **0 AI calls**. | Async pytest integration suite exercising the compiled LangGraph DAG with `InMemorySaver` and temporary ChromaDB cache. |
+
+**Key Phase 5 Decisions:**
+- **Rule-First Routing + Local Lexical/FlashRank CRAG Gate:** Simple greetings, `@jira`/`@gmail`/`@notion` scopes, ticket IDs, and mutating commands are handled in deterministic Python (<1ms, 0 LLM calls), cutting wasted free-tier API calls dramatically.
+- **Stopword-Filtered Lexical CRAG Fallback:** When `HybridRetriever` isn't seeded yet, `_estimate_lexical_crag_score()` filters stopwords and preserves short tokens (`q4`, `v2`, `p0`) so grounded questions like `"Apollo Q4 cap"` avoid unnecessary query-rewrite LLM calls.
+- **Idempotent HITL `interrupt()` Gate:** Read-only `before_state` lookup runs before `interrupt()`, while mutating MCP calls (`jira_transition_issue`, `gmail_send_draft`) run strictly **after** `Command(resume=...)` confirms `APPROVED` or `MODIFIED`.
+- **Correct Citation Dictionary Contract:** Passes `{chunk.source_id: chunk.text}` directly into `OutputCitationVerifier.verify()`, verified by integration tests that strip fabricated claims (`Mars servers`) while preserving grounded claims (`Migration script 042`).
+- **Module Isolation Preserved:** `src/agents/` consumes `src/retrieval/`, `src/guardrails/`, and `src/mcp/` — never the reverse (`rules.md` Rule 2.1).
+
 ---
 
 ## 📝 Living Log Policy
