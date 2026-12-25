@@ -19,8 +19,10 @@ build/
 .env.*.local
 credentials/
 
-# Embedded databases, checkpoints & local model weights
+# Embedded databases, checkpoints, generated datasets & local model weights
 data/chroma_db/
+data/finetune/
+reports/
 *.sqlite
 *.sqlite3
 *.sqlite-shm
