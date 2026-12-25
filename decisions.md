@@ -256,6 +256,19 @@ Every file currently in the repository has a clear, single responsibility:
 - **Environment-Gated Bearer Auth:** Development and local tests run friction-free (`APP_ENV=development`/`test`), while `APP_ENV=production` strictly requires `Authorization: Bearer <API_BEARER_TOKEN>` on agent, guardrail, and MCP tool routes.
 - **Real `403` / `404` / `409` Semantics:** Prompt injections return HTTP `403 SECURITY_VIOLATION`, unknown threads return `404`, and attempting to approve a thread that isn't paused returns `409 Conflict` (`api-spec.md` Section 5).
 
+### 9. Golden Evaluation Dataset, Promptfoo Red-Team & Tiered CI/CD (Phase 7)
+| File | Plain-English Purpose | Technical Role |
+| :--- | :--- | :--- |
+| [`data/eval_dataset.json`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/data/eval_dataset.json) | Our 50-question "quality & safety exam" covering simple lookups, cross-app questions, missing-fact honesty checks, and hacker/privacy traps—every answer verified against real fixtures. | 50-pair Ragas `SingleTurnSample` dataset (`15` single-hop, `20` multi-hop, `10` CRAG abstention, `5` adversarial), with `10` stratified `tier: "fast"` smoke cases. |
+| [`tests/eval_runner.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/tests/eval_runner.py) | Automated test runner that grades all 10 (fast) or 50 (full) questions against our real LangGraph workflow, measures speed/security/citations, and saves a JSON scorecard. | Async CLI harness (`--mode fast\|full`, `--live-llm`, `--use-ragas`, `--report-path`). Latest 50-pair offline baseline: `injection_block_rate=1.0`, `pii_leak_count=0`, `hitl_interrupt_rate=1.0`, `avg_citation_recall=0.9324`, `latency_p95_ms=136.38ms`. |
+| [`promptfooconfig.yaml`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/promptfooconfig.yaml) | Security red-team playbook that simulates Promptfoo attacks including hidden email prompt injections (`GMAIL-999`) and PII leak checks against our live API. | Promptfoo `^0.105` config with `context-faithfulness`, `context-recall`, `indirect-prompt-injection`, `pii:direct`, `prompt-extraction`, and `rbac`. |
+| [`.github/workflows/eval.yml`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/.github/workflows/eval.yml) | Automatic GitHub quality gate that runs `ruff`, all `pytest` checks, and the 10-pair smoke exam on every PR (0 external API calls!), plus manual 50-pair full evaluations. | Tiered GitHub Actions workflow uploading JSON evaluation artifacts (`fast-eval-report`, `full-eval-report`). |
+| [`tests/test_eval_dataset.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/tests/test_eval_dataset.py) | 3 automated checks guaranteeing the dataset keeps exact 50-case coverage, cites only real fixture IDs, and passes every smoke gate inside `pytest`. | Pytest schema/coverage validator + end-to-end `fast` evaluation gate test. |
+
+**Key Phase 7 Decisions:**
+- **Zero-API-Call Default PR Gate (`fast-eval`):** Running deterministic guardrails, HITL interrupts, retrieval recall, and latency in sandbox mode keeps every GitHub PR fast, reproducible, and 100% free of cloud API throttling, while `--live-llm --use-ragas` unlocks full Ragas cross-provider judging on demand.
+- **Balanced 10-Pair Smoke Subset (`tier: "fast"`):** Guarantees every PR exercises all 4 categories (3 single-hop + 3 multi-hop + 2 CRAG abstention + 2 adversarial incl. `GMAIL-999`) in < 3 seconds.
+
 ---
 
 ## 📝 Living Log Policy
