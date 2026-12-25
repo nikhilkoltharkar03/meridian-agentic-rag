@@ -243,6 +243,18 @@ Every file currently in the repository has a clear, single responsibility:
 - **Correct Citation Dictionary Contract:** Passes `{chunk.source_id: chunk.text}` directly into `OutputCitationVerifier.verify()`, verified by integration tests that strip fabricated claims (`Mars servers`) while preserving grounded claims (`Migration script 042`).
 - **Module Isolation Preserved:** `src/agents/` consumes `src/retrieval/`, `src/guardrails/`, and `src/mcp/` — never the reverse (`rules.md` Rule 2.1).
 
+### 8. FastAPI Gateway & MCP v2 Streamable HTTP Mount (Phase 6)
+| File | Plain-English Purpose | Technical Role |
+| :--- | :--- | :--- |
+| [`src/api_schemas.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/src/api_schemas.py) | Strict data blueprints for every message sent between our website and backend server (answers, citations, safety badges, streaming options, and approval buttons). | Pydantic v2 contracts aligned with `api-spec.md` (`HealthResponse`, `QueryRequest`, `QueryResponse`, `ApprovalRequest`, `ApprovalResponse`, `ThreadStateResponse`, `GuardrailInspectResponse`, `MCPToolsResponse`). |
+| [`src/main.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/src/main.py) | The main backend server connecting our LangGraph agent, MCP v2 tools, safety playground, and live streaming chat together at `http://localhost:8000`. | `create_app()` FastAPI factory mounting MCP v2 `streamable_http_app(streamable_http_path="/")` at `/mcp`, managing checkpointer + `mcp.session_manager.run()` in ASGI lifespan, CORS `expose_headers=["Mcp-Session-Id"]`, Bearer auth in `production`, and 7 REST/SSE endpoints (`/health`, `/query`, `/query/stream`, `/agent/approval`, `/agent/state/{thread_id}`, `/guardrails/inspect`, `/mcp/tools`). |
+| [`tests/test_api.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/tests/test_api.py) | 5 automated checks proving health checks, 403 attack blocking, live SSE word/citation streaming, HITL pause/approve/409 protection, and production auth work reliably together. | `TestClient` integration suite covering every REST, SSE, HITL, guardrail, and MCP endpoint. |
+
+**Key Phase 6 Decisions:**
+- **Single-Process ASGI Lifespan Mounting `/mcp`:** Mounting `mcp_server.streamable_http_app(streamable_http_path="/")` under `/mcp` and entering `async with mcp_server.session_manager.run():` inside FastAPI's lifespan avoids running two separate backend processes on free-tier Hugging Face Spaces.
+- **Environment-Gated Bearer Auth:** Development and local tests run friction-free (`APP_ENV=development`/`test`), while `APP_ENV=production` strictly requires `Authorization: Bearer <API_BEARER_TOKEN>` on agent, guardrail, and MCP tool routes.
+- **Real `403` / `404` / `409` Semantics:** Prompt injections return HTTP `403 SECURITY_VIOLATION`, unknown threads return `404`, and attempting to approve a thread that isn't paused returns `409 Conflict` (`api-spec.md` Section 5).
+
 ---
 
 ## 📝 Living Log Policy
