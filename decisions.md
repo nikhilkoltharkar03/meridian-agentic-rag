@@ -269,6 +269,19 @@ Every file currently in the repository has a clear, single responsibility:
 - **Zero-API-Call Default PR Gate (`fast-eval`):** Running deterministic guardrails, HITL interrupts, retrieval recall, and latency in sandbox mode keeps every GitHub PR fast, reproducible, and 100% free of cloud API throttling, while `--live-llm --use-ragas` unlocks full Ragas cross-provider judging on demand.
 - **Balanced 10-Pair Smoke Subset (`tier: "fast"`):** Guarantees every PR exercises all 4 categories (3 single-hop + 3 multi-hop + 2 CRAG abstention + 2 adversarial incl. `GMAIL-999`) in < 3 seconds.
 
+### 10. Custom Local SLM Package — `Meridian-3B-QLoRA` (Phase 8)
+| File | Plain-English Purpose | Technical Role |
+| :--- | :--- | :--- |
+| [`scripts/generate_finetune_dataset.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/scripts/generate_finetune_dataset.py) | Builds 1,650 practice flashcards (900 grounded answers, 300 honest refusals, 300 search rewrites + 150 exam flashcards) using completely separate project names so our model never "memorizes the final test." | Deterministic (`seed=42`) ChatML JSONL generator emitting `data/finetune/{train,val}.jsonl`, strictly disjoint from `data/eval_dataset.json`. |
+| [`notebooks/train_meridian_3b_qlora.ipynb`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/notebooks/train_meridian_3b_qlora.ipynb) | Ready-to-run free Google Colab notebook that trains our own 3B local AI model in ~40 minutes and compresses it to ~1.9 GB for our HP Victus laptop (RTX 3050 4 GB VRAM). | Unsloth + TRL `SFTTrainer` + 4-bit NF4 QLoRA (`Qwen/Qwen2.5-3B-Instruct`, `r=16`, `alpha=32`, cosine `lr=2e-4`, 3 epochs), `GGUF Q4_K_M` export, and optional HF Hub upload. |
+| [`Modelfile`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/Modelfile) | One-command Ollama recipe that loads our compressed model locally with strict citation instructions and `temperature=0.0`. | Ollama packaging config (`num_ctx=4096`, `num_predict=600`, grounded system prompt). |
+| [`docs/ablation-benchmarks.md`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/docs/ablation-benchmarks.md) | Research-style scorecard comparing our untuned 3B model, custom fine-tuned `Meridian-3B-QLoRA`, and cloud `Groq Llama-3.3-70B` side-by-side. | Reproducible ablation protocol + CLI commands populated with the verified offline 50-pair baseline. |
+| [`tests/test_finetune_dataset.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/tests/test_finetune_dataset.py) | 3 automated checks confirming exact 900/300/300 + 90/30/30 splits, inline citations, zero eval-fixture leakage, and valid notebook/`Modelfile` structure. | Pytest integrity suite for Phase 8 artifacts. |
+
+**Key Phase 8 Decisions:**
+- **Zero Eval Leakage:** Synthetic training identifiers (`ENG-*`, `MAIL-*`, `DOC-*`, projects `Atlas`..`Zenith`) are completely disjoint from `APOLLO`/`MERIDIAN` eval fixtures so our 3-model ablation numbers remain scientifically honest.
+- **Train on Free Colab T4, Infer on RTX 3050:** Avoids 4 GB VRAM OOM during fine-tuning while fitting the quantized `Q4_K_M` (~1.9 GB) model cleanly inside RTX 3050 VRAM for fast offline Tier 4 inference.
+
 ---
 
 ## 📝 Living Log Policy
