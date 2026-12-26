@@ -5,6 +5,7 @@ import { Lock, ShieldCheck } from "lucide-react";
 
 import { GmailIcon, JiraIcon, NotionIcon } from "@/components/brand-icons";
 import { DataFlowBeams } from "@/components/connectors/data-flow-beams";
+import { DocumentUploader } from "@/components/connectors/document-uploader";
 import { VectorSpace3D } from "@/components/connectors/vector-space-3d";
 import { type MCPToolDescriptor, fetchMCPTools } from "@/lib/api";
 
@@ -111,6 +112,10 @@ export default function ConnectorsPage() {
             </div>
           );
         })}
+      </div>
+
+      <div className="mt-6">
+        <DocumentUploader />
       </div>
 
       <div className="mt-6">

@@ -1,3 +1,5 @@
+import { FileText } from "lucide-react";
+
 import type { SourceType } from "@/lib/api";
 
 export function MeridianLogo({ className = "h-5 w-5" }: { className?: string }) {
@@ -68,5 +70,6 @@ export function SourceBrandIcon({
 }) {
   if (sourceType === "jira") return <JiraIcon className={className} />;
   if (sourceType === "gmail") return <GmailIcon className={className} />;
+  if (sourceType === "upload") return <FileText className={`${className} text-[#C2410C]`} strokeWidth={1.75} />;
   return <NotionIcon className={className} />;
 }

@@ -1,7 +1,7 @@
 export const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "http://localhost:8000";
 
-export type SourceType = "jira" | "gmail" | "notion";
+export type SourceType = "jira" | "gmail" | "notion" | "upload";
 
 export interface CitationItem {
   source_type: SourceType;
@@ -154,6 +154,29 @@ export interface EvalDatasetResponse {
   samples: EvalSample[];
 }
 
+export interface IndexedDocumentSummary {
+  source_id: string;
+  source_type: SourceType;
+  title: string;
+  chunk_count: number;
+  char_count: number;
+  preview: string;
+}
+
+export interface DocumentsListResponse {
+  total_documents: number;
+  total_chunks: number;
+  documents: IndexedDocumentSummary[];
+}
+
+export interface IngestDocumentResponse {
+  source_id: string;
+  title: string;
+  chunks_indexed: number;
+  total_chunks: number;
+  filename: string;
+}
+
 export async function runQuery(params: {
   query: string;
   threadId?: string;
@@ -255,5 +278,58 @@ export async function fetchEvalDataset(): Promise<EvalDatasetResponse | null> {
     return (await res.json()) as EvalDatasetResponse;
   } catch {
     return null;
+  }
+}
+
+export async function fetchDocuments(): Promise<DocumentsListResponse | null> {
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/v1/documents`, { cache: "no-store" });
+    if (!res.ok) return null;
+    return (await res.json()) as DocumentsListResponse;
+  } catch {
+    return null;
+  }
+}
+
+export async function ingestDocumentFile(
+  file: File,
+  title?: string
+): Promise<IngestDocumentResponse> {
+  const form = new FormData();
+  form.append("file", file);
+  if (title?.trim()) form.append("title", title.trim());
+  const res = await fetch(`${API_BASE_URL}/api/v1/documents/ingest`, {
+    method: "POST",
+    body: form,
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: `HTTP ${res.status}` }));
+    throw new Error(err.detail || `Upload failed (HTTP ${res.status})`);
+  }
+  return (await res.json()) as IngestDocumentResponse;
+}
+
+export async function ingestDocumentText(
+  title: string,
+  text: string
+): Promise<IngestDocumentResponse> {
+  const res = await fetch(`${API_BASE_URL}/api/v1/documents/ingest-text`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title, text }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: `HTTP ${res.status}` }));
+    throw new Error(err.detail || `Ingestion failed (HTTP ${res.status})`);
+  }
+  return (await res.json()) as IngestDocumentResponse;
+}
+
+export async function deleteDocument(sourceId: string): Promise<void> {
+  const res = await fetch(`${API_BASE_URL}/api/v1/documents/${encodeURIComponent(sourceId)}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) {
+    throw new Error(`Delete failed (HTTP ${res.status})`);
   }
 }
