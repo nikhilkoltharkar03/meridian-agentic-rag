@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { ExternalLink, ShieldCheck, X } from "lucide-react";
 
@@ -13,6 +14,15 @@ export function CitationSheet({
   citation: CitationItem | null;
   onClose: () => void;
 }) {
+  useEffect(() => {
+    if (!citation) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [citation, onClose]);
+
   return (
     <AnimatePresence>
       {citation ? (

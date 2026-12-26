@@ -242,7 +242,7 @@ function ChatWorkspaceInner() {
         </div>
       ) : (
         <>
-          <div className="mx-auto w-full max-w-[68ch] flex-1 px-6 pb-40 pt-10">
+          <div className="mx-auto w-full max-w-[68ch] flex-1 px-6 pb-56 pt-10">
             {turns.map((turn) => (
               <article key={turn.id} className="mb-10 border-b border-[#E7E5E0] pb-8 last:border-b-0">
                 <h2 className="mb-3 font-serif text-[23px] font-normal leading-snug text-[#1C1917]">
