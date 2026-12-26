@@ -1,0 +1,45 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: meridian-rag-backend
+    ports:
+      - "8000:8000"
+    environment:
+      PORT: "8000"
+      APP_ENV: "development"
+      MCP_SANDBOX_MODE: "true"
+      CHECKPOINTER_TYPE: "sqlite"
+      SQLITE_CHECKPOINT_PATH: "/app/data/checkpoints.sqlite"
+      CHROMA_PERSIST_DIR: "/app/data/chroma_db"
+      OLLAMA_BASE_URL: "http://host.docker.internal:11434/v1"
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - meridian_data:/app/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8000/api/v1/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  frontend:
+    image: node:22-alpine
+    container_name: meridian-rag-frontend
+    working_dir: /app
+    command: sh -c "npm install && npm run dev -- --hostname 0.0.0.0 --port 3000"
+    ports:
+      - "3000:3000"
+    environment:
+      NEXT_PUBLIC_API_URL: "http://localhost:8000"
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  meridian_data:
