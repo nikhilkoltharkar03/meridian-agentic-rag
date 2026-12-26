@@ -220,10 +220,17 @@ def _build_citations(
     by_id = {chunk.source_id.upper(): chunk for chunk in chunks}
     best_scores: dict[str, float] = {}
     for claim in claims:
-        if claim.status != "PASSED" or not claim.best_source_id:
+        if claim.status != "PASSED":
             continue
-        key = claim.best_source_id.upper()
-        best_scores[key] = max(best_scores.get(key, 0.0), float(claim.entailment_score))
+        cited_ids = list(
+            dict.fromkeys(
+                [*claim.citations, *([claim.best_source_id] if claim.best_source_id else [])]
+            )
+        )
+        for raw_id in cited_ids:
+            key = str(raw_id).upper()
+            if key in by_id:
+                best_scores[key] = max(best_scores.get(key, 0.0), float(claim.entailment_score))
 
     items: list[CitationItem] = []
     for source_id, score in sorted(best_scores.items(), key=lambda kv: -kv[1]):
@@ -232,7 +239,8 @@ def _build_citations(
             continue
         snippet = " ".join(chunk.text.split())
         if len(snippet) > 220:
-            snippet = snippet[:217].rstrip() + "..."
+            truncated = snippet[:217].rsplit(" ", 1)[0].rstrip(",;:")
+            snippet = f"{truncated or snippet[:217].rstrip()}..."
         items.append(
             CitationItem(
                 source_type=chunk.source_type,
