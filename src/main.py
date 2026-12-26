@@ -218,8 +218,16 @@ def create_app(
             checkpointer_type=s.checkpointer_type,
             services={
                 "mcp_server": "mounted (/mcp)" if d.mcp_client.server else "remote",
-                "chromadb_retriever": "attached" if d.retriever is not None else "mcp_fallback",
-                "semantic_cache": "enabled" if d.semantic_cache is not None else "disabled",
+                "chromadb_retriever": (
+                    f"connected ({d.retriever.document_count} docs, FastEmbed + FlashRank)"
+                    if d.retriever is not None
+                    else "mcp_fallback"
+                ),
+                "semantic_cache": (
+                    f"enabled ({d.semantic_cache.count()} entries)"
+                    if d.semantic_cache is not None
+                    else "disabled"
+                ),
                 "primary_llm": s.primary_llm_model,
                 "tier2_fallback_llm": s.gemini_tier1_flash_model,
                 "tier3_meta_fallback": s.openrouter_free_model,

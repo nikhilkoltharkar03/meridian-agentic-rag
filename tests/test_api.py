@@ -177,3 +177,41 @@ def test_guardrails_inspect_and_production_auth_gate() -> None:
         assert "[EMAIL]" in data["input_guardrail"]["sanitized_query"]
         assert "JIRA-1042" in data["input_guardrail"]["sanitized_query"]
         assert data["output_guardrail"] is not None
+
+
+def test_health_reports_connected_retriever_and_semantic_cache(tmp_path: Path) -> None:
+    """When ChromaDB retriever and cache are attached, `/health` reports real counts."""
+    from src.mcp import load_all_sandbox_documents
+    from src.retrieval import ChromaVectorStore, HybridRetriever, SemanticCache
+
+    class _TinyEmbedder:
+        def embed_query(self, text: str) -> list[float]:
+            return [1.0, 0.0, 0.0]
+
+        def embed_documents(self, texts: list[str]) -> list[list[float]]:
+            return [[1.0, 0.0, 0.0] for _ in texts]
+
+    settings = Settings(
+        app_env="test",
+        mcp_sandbox_mode=True,
+        mcp_fixtures_dir=FIXTURES_DIR,
+        checkpointer_type="memory",
+    )
+    embedder = _TinyEmbedder()
+    store = ChromaVectorStore(persist_dir=tmp_path / "chroma", collection_name="test_docs")
+    chunks = load_all_sandbox_documents(FIXTURES_DIR)[:2]
+    store.upsert_documents(chunks, embedder.embed_documents([c.text for c in chunks]))
+    retriever = HybridRetriever(vector_store=store, embedder=embedder)
+    cache = SemanticCache(persist_dir=tmp_path / "cache", embedder=embedder)
+    deps = build_default_dependencies(
+        settings=settings,
+        llm_router=FourTierLLMRouter(settings=settings, synthesis_providers=[], fast_providers=[]),
+        retriever=retriever,
+        semantic_cache=cache,
+        auto_wire_retrieval=False,
+    )
+    app = create_app(settings=settings, deps=deps, checkpointer=InMemorySaver())
+    with TestClient(app) as client:
+        body = client.get("/api/v1/health").json()
+    assert body["services"]["chromadb_retriever"] == "connected (2 docs, FastEmbed + FlashRank)"
+    assert body["services"]["semantic_cache"] == "enabled (0 entries)"

@@ -52,6 +52,11 @@ class HybridRetriever:
         self._crag_threshold = crag_threshold
         self._bm25 = BM25Index(self._vector_store.get_all_documents())
 
+    @property
+    def document_count(self) -> int:
+        """Return total indexed document chunks in the backing ChromaDB store."""
+        return self._vector_store.count()
+
     def refresh_bm25(self, chunks: list[WorkspaceDocumentChunk] | None = None) -> int:
         """Rebuild the in-memory BM25 index after new documents are ingested.
 

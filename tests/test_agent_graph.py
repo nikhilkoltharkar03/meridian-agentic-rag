@@ -57,6 +57,7 @@ def _make_graph(
     use_cache: bool = False,
 ):
     settings = Settings(
+        app_env="test",
         mcp_sandbox_mode=True,
         mcp_fixtures_dir=FIXTURES_DIR,
         semantic_cache_enabled=use_cache,

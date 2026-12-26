@@ -154,6 +154,7 @@ async def run_evaluation(
     selected = [s for s in all_samples if s.tier == "fast"] if mode == "fast" else all_samples
 
     settings = Settings(
+        app_env="test",
         mcp_sandbox_mode=True,
         mcp_fixtures_dir=fixtures_dir,
         semantic_cache_enabled=False,

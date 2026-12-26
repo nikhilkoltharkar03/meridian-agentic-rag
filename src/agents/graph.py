@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -29,7 +30,15 @@ from src.guardrails import (
     sanitize_retrieved_context,
 )
 from src.mcp import MCPClientManager, WorkspaceDocumentChunk
-from src.retrieval import HybridRetriever, SemanticCache
+from src.retrieval import (
+    ChromaVectorStore,
+    FastEmbedProvider,
+    FlashRankReranker,
+    HybridRetriever,
+    SemanticCache,
+)
+
+logger = logging.getLogger(__name__)
 
 _TOKEN_RE = re.compile(r"[a-z0-9_-]{2,}")
 _CRAG_STOPWORDS = frozenset(
@@ -132,8 +141,14 @@ def build_default_dependencies(
     retriever: HybridRetriever | None = None,
     semantic_cache: SemanticCache | None = None,
     output_verifier: OutputCitationVerifier | None = None,
+    auto_wire_retrieval: bool | None = None,
 ) -> AgentDependencies:
-    """Construct default sandbox-ready dependencies for the Meridian agent graph.
+    """Construct default dependencies for the Meridian agent graph.
+
+    Automatically wires persistent `ChromaVectorStore`, `FastEmbedProvider`,
+    `FlashRankReranker`, `HybridRetriever`, and `SemanticCache` when
+    `auto_wire_retrieval` is enabled (defaults to `True` outside `APP_ENV=test`
+    when `chroma_persist_dir` exists on disk).
 
     Args:
         settings: Optional application `Settings`. Defaults to `get_settings()`.
@@ -143,11 +158,62 @@ def build_default_dependencies(
         semantic_cache: Optional persistent `SemanticCache`.
         output_verifier: Optional `OutputCitationVerifier` (defaults to lightweight
             `TokenOverlapNLIScorer` for offline safety).
+        auto_wire_retrieval: Explicit toggle for auto-connecting persistent
+            ChromaDB retrieval and semantic caching.
 
     Returns:
         Bundled `AgentDependencies` ready for `build_agent_graph()`.
     """
     active = settings or get_settings()
+    should_wire = (
+        auto_wire_retrieval
+        if auto_wire_retrieval is not None
+        else (active.app_env != "test" and active.chroma_persist_dir.exists())
+    )
+
+    active_retriever = retriever
+    active_cache = semantic_cache
+
+    if should_wire and (active_retriever is None or active_cache is None):
+        try:
+            embedder = FastEmbedProvider(model_name=active.fastembed_model_name)
+            if active_retriever is None:
+                vector_store = ChromaVectorStore(
+                    persist_dir=active.chroma_persist_dir,
+                    collection_name=active.chroma_collection_name,
+                )
+                if vector_store.count() > 0:
+                    reranker = FlashRankReranker(model_name=active.flashrank_model_name)
+                    active_retriever = HybridRetriever(
+                        vector_store=vector_store,
+                        embedder=embedder,
+                        reranker=reranker,
+                        rrf_k=active.hybrid_rrf_k,
+                        top_k_candidates=active.retrieval_top_k_candidates,
+                        top_k_final=active.rerank_top_k_final,
+                        crag_threshold=active.crag_relevance_threshold,
+                    )
+                    logger.info(
+                        "Wired live HybridRetriever (%d docs, FastEmbed + FlashRank).",
+                        vector_store.count(),
+                    )
+            if active_cache is None and active.semantic_cache_enabled:
+                active_cache = SemanticCache(
+                    persist_dir=active.chroma_persist_dir,
+                    embedder=embedder,
+                    similarity_threshold=active.semantic_cache_threshold,
+                )
+                logger.info(
+                    "Wired live SemanticCache (%d entries, threshold=%.2f).",
+                    active_cache.count(),
+                    active.semantic_cache_threshold,
+                )
+        except Exception as exc:
+            logger.warning(
+                "Could not auto-wire ChromaDB/FastEmbed retrieval (%s); falling back to MCP.",
+                exc,
+            )
+
     input_guardrail = InputGuardrail(
         redactor=PIIRedactor(entities=active.presidio_entities_list),
         scanner=PromptInjectionScanner(threshold=active.prompt_injection_threshold),
@@ -162,8 +228,8 @@ def build_default_dependencies(
         output_verifier=verifier,
         mcp_client=mcp_client or MCPClientManager(settings=active),
         llm_router=llm_router or FourTierLLMRouter(settings=active),
-        retriever=retriever,
-        semantic_cache=semantic_cache,
+        retriever=active_retriever,
+        semantic_cache=active_cache,
     )
 
 
