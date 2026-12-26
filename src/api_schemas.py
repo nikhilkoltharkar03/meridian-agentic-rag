@@ -175,3 +175,32 @@ class IngestDocumentResponse(BaseModel):
     chunks_indexed: int
     total_chunks: int
     filename: str = ""
+
+
+class RetrievalSearchRequest(BaseModel):
+    """Request payload for the live Hybrid RRF Inspector (`POST /api/v1/retrieval/search`)."""
+
+    query: str = Field(..., min_length=1, max_length=2000)
+    source_types: list[Literal["jira", "gmail", "notion", "upload"]] = Field(default_factory=list)
+    top_k: int = Field(default=5, ge=1, le=20)
+
+
+class VectorPoint3D(BaseModel):
+    """Real 3D PCA-projected embedding coordinate for the Connectors point cloud."""
+
+    id: str
+    label: str
+    source: Literal["query", "jira", "gmail", "notion", "upload"]
+    x: float
+    y: float
+    z: float
+    is_top_match: bool = False
+
+
+class Vectors3DResponse(BaseModel):
+    """Response payload returned by `GET /api/v1/retrieval/vectors`."""
+
+    query: str | None = None
+    total_points: int
+    top_neighbor_ids: list[str] = Field(default_factory=list)
+    points: list[VectorPoint3D] = Field(default_factory=list)

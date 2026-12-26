@@ -18,6 +18,7 @@ from src.retrieval.schemas import (
 )
 from src.retrieval.semantic_cache import SemanticCache
 from src.retrieval.vector_store import ChromaVectorStore
+from src.retrieval.vectors import project_embeddings_3d
 
 __all__ = [
     "BM25Index",
@@ -36,6 +37,7 @@ __all__ = [
     "compute_crag_relevance",
     "extract_text_from_upload",
     "ingest_document",
+    "project_embeddings_3d",
     "reciprocal_rank_fusion",
     "tokenize_for_bm25",
 ]

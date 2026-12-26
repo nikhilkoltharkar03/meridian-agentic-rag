@@ -61,6 +61,16 @@ class HybridRetriever:
         """Return all document chunks currently indexed in ChromaDB."""
         return self._vector_store.get_all_documents()
 
+    def list_documents_with_embeddings(
+        self,
+    ) -> tuple[list[WorkspaceDocumentChunk], list[list[float]]]:
+        """Return all indexed document chunks together with their dense vectors."""
+        return self._vector_store.get_all_with_embeddings()
+
+    def embed_query(self, query: str) -> list[float]:
+        """Embed a query string using the retriever's active embedding provider."""
+        return self._embedder.embed_query(query)
+
     def ingest_chunks(self, chunks: list[WorkspaceDocumentChunk]) -> int:
         """Embed `chunks`, upsert into ChromaDB, and rebuild the in-memory BM25 index.
 

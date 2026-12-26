@@ -39,11 +39,19 @@ from src.api_schemas import (
     MCPToolsResponse,
     QueryRequest,
     QueryResponse,
+    RetrievalSearchRequest,
     ThreadStateResponse,
+    VectorPoint3D,
+    Vectors3DResponse,
 )
 from src.config import Settings, get_settings
 from src.observability import configure_observability
-from src.retrieval import extract_text_from_upload, ingest_document
+from src.retrieval import (
+    RetrievalResult,
+    extract_text_from_upload,
+    ingest_document,
+    project_embeddings_3d,
+)
 
 logger = logging.getLogger(__name__)
 APP_VERSION = "0.1.0"
@@ -369,6 +377,8 @@ def create_app(
 
         async def event_generator() -> AsyncIterator[str]:
             start = time.perf_counter()
+            merged_state: dict[str, Any] = {}
+            paused_payload: dict[str, Any] | None = None
             yield _format_sse("stream_start", {"thread_id": thread_id})
             try:
                 async for update in graph.astream(
@@ -383,14 +393,20 @@ def create_app(
                                 if isinstance(node_output, tuple | list) and node_output
                                 else node_output
                             )
+                            paused_payload = (
+                                dict(interrupt_val)
+                                if isinstance(interrupt_val, dict)
+                                else {"value": interrupt_val}
+                            )
                             yield _format_sse(
                                 "approval_required",
-                                {"thread_id": thread_id, "pending_action": interrupt_val},
+                                {"thread_id": thread_id, "pending_action": paused_payload},
                             )
                             continue
 
                         summary: dict[str, Any] = {"node": node_name}
                         if isinstance(node_output, dict):
+                            merged_state.update(node_output)
                             if "guardrail_allowed" in node_output:
                                 summary["guardrail_allowed"] = node_output["guardrail_allowed"]
                                 if not node_output["guardrail_allowed"]:
@@ -432,6 +448,30 @@ def create_app(
                 yield _format_sse("error", {"thread_id": thread_id, "detail": str(exc)})
             finally:
                 latency_ms = round((time.perf_counter() - start) * 1000.0, 2)
+                yield _format_sse(
+                    "stream_result",
+                    {
+                        "thread_id": thread_id,
+                        "status": (
+                            "PAUSED_WAITING_APPROVAL" if paused_payload is not None else "COMPLETED"
+                        ),
+                        "answer": (
+                            "Execution paused pending Human-in-the-Loop approval."
+                            if paused_payload is not None
+                            else str(merged_state.get("verified_answer", ""))
+                        ),
+                        "citations": [
+                            c.model_dump()
+                            for c in _serialize_citations(merged_state.get("citations", []))
+                        ],
+                        "guardrail_status": _build_guardrail_status(
+                            merged_state, paused=paused_payload is not None
+                        ).model_dump(),
+                        "crag_metadata": _build_crag_metadata(merged_state).model_dump(),
+                        "pending_action": paused_payload,
+                        "latency_ms": latency_ms,
+                    },
+                )
                 yield _format_sse(
                     "stream_end",
                     {"thread_id": thread_id, "latency_ms": latency_ms},
@@ -670,6 +710,93 @@ def create_app(
             "chunks_removed": removed,
             "total_chunks": d.retriever.document_count,
         }
+
+    @app.post(
+        "/api/v1/retrieval/search",
+        response_model=RetrievalResult,
+        tags=["retrieval"],
+        dependencies=[Depends(_verify_auth)],
+    )
+    async def search_hybrid_retrieval(
+        payload: RetrievalSearchRequest,
+        request: Request,
+    ) -> RetrievalResult:
+        d: AgentDependencies = request.app.state.deps
+        if d.retriever is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="ChromaDB HybridRetriever is not initialized.",
+            )
+        return d.retriever.search(
+            payload.query,
+            source_types=set(payload.source_types) if payload.source_types else None,
+            top_k=payload.top_k,
+        )
+
+    @app.get(
+        "/api/v1/retrieval/vectors",
+        response_model=Vectors3DResponse,
+        tags=["retrieval"],
+        dependencies=[Depends(_verify_auth)],
+    )
+    async def get_3d_vector_cloud(
+        request: Request,
+        query: str | None = None,
+        top_k: int = 5,
+    ) -> Vectors3DResponse:
+        d: AgentDependencies = request.app.state.deps
+        if d.retriever is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="ChromaDB HybridRetriever is not initialized.",
+            )
+        chunks, embeddings = d.retriever.list_documents_with_embeddings()
+        clean_query = (query or "").strip() or None
+        top_ids: list[str] = []
+        vectors_to_project = list(embeddings)
+
+        if clean_query:
+            query_vec = d.retriever.embed_query(clean_query)
+            vectors_to_project.append(query_vec)
+            res = d.retriever.search(clean_query, top_k=max(1, min(top_k, 10)))
+            top_ids = [cand.chunk.source_id for cand in res.candidates]
+
+        coords = project_embeddings_3d(vectors_to_project)
+        top_set = set(top_ids)
+        points: list[VectorPoint3D] = []
+
+        for chunk, (x, y, z) in zip(chunks, coords[: len(chunks)], strict=True):
+            points.append(
+                VectorPoint3D(
+                    id=chunk.source_id,
+                    label=chunk.title,
+                    source=chunk.source_type,
+                    x=x,
+                    y=y,
+                    z=z,
+                    is_top_match=chunk.source_id in top_set,
+                )
+            )
+        if clean_query and len(coords) > len(chunks):
+            qx, qy, qz = coords[-1]
+            points.append(
+                VectorPoint3D(
+                    id="QUERY",
+                    label=f"Query: {clean_query[:60]}",
+                    source="query",
+                    x=qx,
+                    y=qy,
+                    z=qz,
+                    is_top_match=True,
+                )
+            )
+
+        return Vectors3DResponse(
+            query=clean_query,
+            total_points=len(points),
+            top_neighbor_ids=top_ids,
+            points=points,
+        )
 
     @app.get("/api/v1/eval/dataset", tags=["evaluations"])
     async def get_eval_dataset() -> dict[str, Any]:

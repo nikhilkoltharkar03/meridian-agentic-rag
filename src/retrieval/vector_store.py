@@ -202,6 +202,36 @@ class ChromaVectorStore:
         chunks.sort(key=lambda c: c.chunk_id)
         return chunks
 
+    def get_all_with_embeddings(
+        self,
+    ) -> tuple[list[WorkspaceDocumentChunk], list[list[float]]]:
+        """Retrieve all stored chunks together with their dense embedding vectors.
+
+        Returns:
+            Tuple `(chunks, embeddings)` sorted deterministically by `chunk_id`.
+        """
+        if self.count() == 0:
+            return [], []
+
+        result = self._collection.get(include=["documents", "metadatas", "embeddings"])
+        ids_list = result.get("ids") or []
+        docs_list = result.get("documents") or []
+        metas_list = result.get("metadatas") or []
+        embs_raw = result.get("embeddings")
+        embs_list = list(embs_raw) if embs_raw is not None else []
+
+        paired = [
+            (
+                _deserialize_chunk(chunk_id, text or "", meta),
+                [float(v) for v in emb],
+            )
+            for chunk_id, text, meta, emb in zip(
+                ids_list, docs_list, metas_list, embs_list, strict=True
+            )
+        ]
+        paired.sort(key=lambda item: item[0].chunk_id)
+        return [item[0] for item in paired], [item[1] for item in paired]
+
     def delete_by_ids(self, chunk_ids: list[str]) -> int:
         """Delete document chunks matching `chunk_ids` from the collection.
 
