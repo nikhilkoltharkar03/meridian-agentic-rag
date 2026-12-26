@@ -20,6 +20,7 @@ from src.agents.llm_router import (
 from src.agents.state import AgentState, CitationItem, ProposedAction
 from src.config import Settings, get_settings
 from src.guardrails import (
+    DebertaNLIScorer,
     HITLDecision,
     InputGuardrail,
     OutputCitationVerifier,
@@ -218,10 +219,31 @@ def build_default_dependencies(
         redactor=PIIRedactor(entities=active.presidio_entities_list),
         scanner=PromptInjectionScanner(threshold=active.prompt_injection_threshold),
     )
-    verifier = output_verifier or OutputCitationVerifier(
-        scorer=TokenOverlapNLIScorer(),
-        entailment_threshold=0.50,
-    )
+    verifier = output_verifier
+    if verifier is None:
+        if should_wire:
+            try:
+                deberta = DebertaNLIScorer(
+                    model_name=active.nli_model_name,
+                    use_onnx_int8=active.nli_use_onnx_int8,
+                    local_files_only=True,
+                )
+                deberta._get_model()
+                verifier = OutputCitationVerifier(
+                    scorer=deberta,
+                    entailment_threshold=active.nli_entailment_threshold,
+                )
+                logger.info("Wired live neural NLI verifier: %s", deberta.engine_name)
+            except Exception as exc:
+                logger.warning(
+                    "DeBERTa ONNX weights unavailable locally (%s); using token-overlap fallback.",
+                    exc,
+                )
+        if verifier is None:
+            verifier = OutputCitationVerifier(
+                scorer=TokenOverlapNLIScorer(),
+                entailment_threshold=0.50,
+            )
     return AgentDependencies(
         settings=active,
         input_guardrail=input_guardrail,

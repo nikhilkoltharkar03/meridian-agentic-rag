@@ -3,6 +3,7 @@
 import pytest
 
 from src.guardrails.nli_verifier import (
+    DebertaNLIScorer,
     OutputCitationVerifier,
     TokenOverlapNLIScorer,
     build_hitl_approval_payload,
@@ -118,3 +119,10 @@ def test_build_hitl_approval_payload_and_threshold_validation() -> None:
         OutputCitationVerifier(scorer=_FakeNLIScorer(), entailment_threshold=1.2)
     with pytest.raises(ValueError, match="max_contradiction"):
         OutputCitationVerifier(scorer=_FakeNLIScorer(), max_contradiction=-0.1)
+
+
+def test_deberta_nli_scorer_engine_name() -> None:
+    """DeBERTa ONNX scorer exposes descriptive engine metadata without loading weights."""
+    scorer = DebertaNLIScorer(use_onnx_int8=True, local_files_only=True)
+    assert "nli-deberta-v3-small" in scorer.engine_name
+    assert "ONNX int8" in scorer.engine_name

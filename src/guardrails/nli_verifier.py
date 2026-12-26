@@ -120,52 +120,94 @@ class NLIScorer(Protocol):
 
 
 class DebertaNLIScorer:
-    """Lazy-loading `cross-encoder/nli-deberta-v3-small` NLI cross-encoder.
+    """Lightweight ONNX Runtime `cross-encoder/nli-deberta-v3-small` NLI cross-encoder.
 
-    Reads `model.config.id2label` dynamically so label ordering is never assumed.
-    Uses ONNX backend when `use_onnx_int8=True` and optimum/onnxruntime are present.
+    Runs quantized int8 AVX2 inference directly via `onnxruntime` + `tokenizers`
+    (zero PyTorch dependency, ~20ms/claim on CPU) and reads `config.json` `id2label`
+    dynamically so label ordering is never assumed.
     """
+
+    _ONNX_FILE = "onnx/model_quint8_avx2.onnx"
 
     def __init__(
         self,
         model_name: str = "cross-encoder/nli-deberta-v3-small",
         *,
         use_onnx_int8: bool = True,
+        max_length: int = 512,
+        local_files_only: bool = False,
     ) -> None:
         self.model_name = model_name
         self.use_onnx_int8 = use_onnx_int8
-        self._model = None
+        self.max_length = max_length
+        self.local_files_only = local_files_only
+        self._session = None
+        self._tokenizer = None
         self._label_map: dict[str, int] = {}
+        self._input_names: set[str] = set()
 
-    def _get_model(self):  # pragma: no cover - requires optional model weights
-        if self._model is not None:
-            return self._model
-        from sentence_transformers import CrossEncoder
+    @property
+    def engine_name(self) -> str:
+        """Human-readable identifier surfaced in `/api/v1/health`."""
+        variant = "ONNX int8" if self.use_onnx_int8 else "ONNX fp32"
+        return f"{self.model_name} ({variant})"
 
-        backend = "onnx" if self.use_onnx_int8 else "torch"
-        try:
-            self._model = CrossEncoder(self.model_name, backend=backend)
-        except Exception:
-            self._model = CrossEncoder(self.model_name)
+    def _get_model(self):  # pragma: no cover - requires cached ONNX weights
+        if self._session is not None and self._tokenizer is not None:
+            return self._session, self._tokenizer
 
-        id2label = getattr(getattr(self._model, "model", None), "config", None)
-        mapping = getattr(id2label, "id2label", None) or {
-            0: "contradiction",
-            1: "entailment",
-            2: "neutral",
-        }
+        import json
+
+        import onnxruntime as ort
+        from huggingface_hub import hf_hub_download
+        from tokenizers import Tokenizer
+
+        onnx_rel = self._ONNX_FILE if self.use_onnx_int8 else "onnx/model.onnx"
+        cfg_path = hf_hub_download(
+            self.model_name, "config.json", local_files_only=self.local_files_only
+        )
+        tok_path = hf_hub_download(
+            self.model_name, "tokenizer.json", local_files_only=self.local_files_only
+        )
+        mdl_path = hf_hub_download(
+            self.model_name, onnx_rel, local_files_only=self.local_files_only
+        )
+
+        with open(cfg_path, encoding="utf-8") as handle:
+            mapping = json.load(handle).get("id2label") or {
+                "0": "contradiction",
+                "1": "entailment",
+                "2": "neutral",
+            }
         self._label_map = {str(label).lower(): int(idx) for idx, label in mapping.items()}
-        return self._model
+
+        tokenizer = Tokenizer.from_file(tok_path)
+        tokenizer.enable_truncation(max_length=self.max_length)
+        session = ort.InferenceSession(mdl_path, providers=["CPUExecutionProvider"])
+        self._input_names = {inp.name for inp in session.get_inputs()}
+        self._tokenizer = tokenizer
+        self._session = session
+        return session, tokenizer
 
     def score(self, premise: str, hypothesis: str) -> NLIScore:  # pragma: no cover
-        """Run DeBERTa NLI inference on a single `(premise, hypothesis)` pair."""
-        model = self._get_model()
-        raw_logits = [float(x) for x in model.predict([(premise, hypothesis)])[0]]
+        """Run DeBERTa ONNX NLI inference on a single `(premise, hypothesis)` pair."""
+        import numpy as np
+
+        session, tokenizer = self._get_model()
+        encoded = tokenizer.encode(premise, hypothesis)
+        feeds: dict[str, Any] = {
+            "input_ids": np.asarray([encoded.ids], dtype=np.int64),
+            "attention_mask": np.asarray([encoded.attention_mask], dtype=np.int64),
+        }
+        if "token_type_ids" in self._input_names:
+            feeds["token_type_ids"] = np.asarray([encoded.type_ids], dtype=np.int64)
+
+        raw_logits = [float(x) for x in session.run(None, feeds)[0][0]]
         probs = _softmax(raw_logits)
         return NLIScore(
-            entailment=probs[self._label_map.get("entailment", 1)],
-            neutral=probs[self._label_map.get("neutral", 2)],
-            contradiction=probs[self._label_map.get("contradiction", 0)],
+            entailment=round(probs[self._label_map.get("entailment", 1)], 4),
+            neutral=round(probs[self._label_map.get("neutral", 2)], 4),
+            contradiction=round(probs[self._label_map.get("contradiction", 0)], 4),
         )
 
 

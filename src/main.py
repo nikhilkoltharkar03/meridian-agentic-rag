@@ -241,6 +241,9 @@ def create_app(
                     if d.semantic_cache is not None
                     else "disabled"
                 ),
+                "nli_cross_encoder": getattr(
+                    d.output_verifier.scorer, "engine_name", "token_overlap_fallback"
+                ),
                 "primary_llm": s.primary_llm_model,
                 "tier2_fallback_llm": s.gemini_tier1_flash_model,
                 "tier3_meta_fallback": s.openrouter_free_model,
