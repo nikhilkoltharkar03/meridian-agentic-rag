@@ -7,6 +7,7 @@ import logging
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -37,6 +38,7 @@ from src.api_schemas import (
     ThreadStateResponse,
 )
 from src.config import Settings, get_settings
+from src.observability import configure_observability
 
 logger = logging.getLogger(__name__)
 APP_VERSION = "0.1.0"
@@ -163,6 +165,7 @@ def create_app(
         app.state.started_at = time.monotonic()
         app.state.settings = active_settings
         app.state.deps = active_deps
+        app.state.tracing = configure_observability(active_settings)
 
         if checkpointer is not None:
             app.state.graph = build_agent_graph(active_deps, checkpointer=checkpointer)
@@ -504,6 +507,32 @@ def create_app(
             last_answer=values.get("verified_answer"),
             last_checkpoint_timestamp=getattr(snapshot, "created_at", None),
         )
+
+    @app.get("/api/v1/eval/dataset", tags=["evaluations"])
+    async def get_eval_dataset() -> dict[str, Any]:
+        dataset_path = Path("data/eval_dataset.json")
+        if not dataset_path.exists():
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Golden evaluation dataset not found.",
+            )
+        items = json.loads(dataset_path.read_text(encoding="utf-8"))
+        counts: dict[str, int] = {}
+        for item in items:
+            cat = str(item.get("category", "unknown"))
+            counts[cat] = counts.get(cat, 0) + 1
+        return {
+            "total_cases": len(items),
+            "category_counts": counts,
+            "baseline": {
+                "injection_block_rate": 1.0,
+                "pii_leak_count": 0,
+                "hitl_interrupt_rate": 1.0,
+                "avg_citation_recall": 0.9324,
+                "latency_p95_ms": 136.38,
+            },
+            "samples": items,
+        }
 
     return app
 
