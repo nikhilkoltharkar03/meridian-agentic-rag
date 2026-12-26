@@ -118,10 +118,15 @@ export default function GuardrailsPage() {
               </div>
               <div>
                 <p className="text-[10.5px] font-medium uppercase tracking-[0.08em] text-[#57534E]">
-                  Sanitized Output (Ticket IDs Preserved)
+                  {result.input_guardrail.allowed
+                    ? "Sanitized Output (Ticket IDs Preserved)"
+                    : "Refusal Response (Attack Neutralized)"}
                 </p>
                 <p className="mt-1 font-mono text-[12px] text-[#1C1917]">
-                  {result.input_guardrail.sanitized_query}
+                  {result.input_guardrail.allowed
+                    ? result.input_guardrail.sanitized_query
+                    : result.input_guardrail.refusal_response ||
+                      "Request blocked by input security guardrails."}
                 </p>
               </div>
               {result.input_guardrail.pii.masked_summary.length > 0 ? (
@@ -157,10 +162,12 @@ export default function GuardrailsPage() {
               onChange={(e) => setThreshold(Number(e.target.value))}
               className="mt-3 w-full accent-[#C2410C]"
             />
-            <div className="mt-1 flex justify-between font-mono text-[10.5px] text-[#57534E]">
-              <span>0.80</span>
-              <span>0.95 (Policy)</span>
-              <span>0.99</span>
+            <div className="relative mt-1.5 h-4 font-mono text-[10.5px] text-[#57534E]">
+              <span className="absolute left-0">0.80</span>
+              <span className="absolute -translate-x-1/2 text-[#C2410C]" style={{ left: "78.95%" }}>
+                0.95 (Policy)
+              </span>
+              <span className="absolute right-0">0.99</span>
             </div>
           </div>
 
