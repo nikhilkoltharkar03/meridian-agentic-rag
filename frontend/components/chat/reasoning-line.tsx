@@ -76,7 +76,11 @@ export function ReasoningLine({
           </div>
           <div className="mt-2.5 flex flex-wrap gap-x-5 gap-y-1 text-[11.5px]">
             <span>
-              Tier: <strong className="font-mono text-[#1C1917]">{meta.llm_tier_used || "deterministic"}</strong>
+              Tier:{" "}
+              <strong className="font-mono text-[#1C1917]">
+                {meta.llm_tier_used || "deterministic"}
+                {meta.llm_model_used ? ` · ${meta.llm_model_used}` : ""}
+              </strong>
             </span>
             <span>
               CRAG score:{" "}
