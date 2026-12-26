@@ -12,8 +12,8 @@ def test_settings_defaults() -> None:
     """Verify sensible defaults load cleanly without requiring a `.env` file."""
     settings = Settings(_env_file=None)
     assert settings.app_port == 8000
-    assert settings.primary_llm_model == "llama-3.3-70b-versatile"
-    assert settings.groq_fast_model == "llama-3.1-8b-instant"
+    assert settings.primary_llm_model == "qwen/qwen3.8-27b"
+    assert settings.groq_fast_model == "qwen/qwen3.8-27b"
     assert settings.local_slm_model == "meridian-3b-qlora"
     assert settings.prefer_local_slm is False
     assert settings.semantic_cache_enabled is True

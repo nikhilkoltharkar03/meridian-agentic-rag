@@ -110,7 +110,7 @@ async def test_four_tier_router_offline_extractive_fallback() -> None:
         fallback_query="Q4 cap",
     )
     assert res.tier == "offline_extractive"
-    assert "[NOTION-08]" in res.content
+    assert "[NOTION-08]." in res.content
     assert "$18,500/month" in res.content
 
 

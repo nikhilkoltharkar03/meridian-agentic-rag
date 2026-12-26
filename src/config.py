@@ -37,8 +37,8 @@ class Settings(BaseSettings):
 
     # 2. LLM Inference Providers (4-Tier Hybrid Cloud + Custom Local SLM)
     groq_api_key: str = ""
-    primary_llm_model: str = "llama-3.3-70b-versatile"
-    groq_fast_model: str = "llama-3.1-8b-instant"
+    primary_llm_model: str = "qwen/qwen3.8-27b"
+    groq_fast_model: str = "qwen/qwen3.8-27b"
 
     google_api_key: str = ""
     gemini_tier1_flash_model: str = "gemini-2.5-flash"

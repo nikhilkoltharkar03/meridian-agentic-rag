@@ -260,7 +260,8 @@ def synthesize_offline_grounded_fallback(
         snippet = body_lines[1] if len(body_lines) > 1 else body_lines[0]
         if len(snippet) > 220:
             snippet = snippet[:217].rstrip() + "..."
-        lines.append(f"{snippet} [{chunk.source_id}]")
+        snippet = snippet.rstrip(". ")
+        lines.append(f"{snippet} [{chunk.source_id}].")
     return " ".join(lines)
 
 

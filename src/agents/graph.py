@@ -428,7 +428,7 @@ def build_agent_graph(
             f"Original query: {original}",
             system_prompt=_REWRITE_SYSTEM_PROMPT,
             task="fast",
-            max_tokens=64,
+            max_tokens=200,
             allow_extractive_fallback=True,
         )
         rewritten = (
