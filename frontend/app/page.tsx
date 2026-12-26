@@ -16,7 +16,7 @@ import {
   type GuardrailStatusPayload,
   type PendingActionPayload,
   type SourceType,
-  runQuery,
+  streamQuery,
   submitApproval,
 } from "@/lib/api";
 
@@ -25,6 +25,7 @@ interface ThreadTurn {
   query: string;
   threadId?: string;
   loading: boolean;
+  liveNodes?: string[];
   answer?: string;
   citations: CitationItem[];
   guardrail?: GuardrailStatusPayload;
@@ -78,75 +79,97 @@ function ChatWorkspaceInner() {
       const turnId = `turn-${Date.now()}`;
       setTurns((prev) => [
         ...prev,
-        { id: turnId, query: clean, loading: true, citations: [] },
+        { id: turnId, query: clean, loading: true, liveNodes: [], citations: [] },
       ]);
       setInput("");
       setLoading(true);
       setActiveCitation(null);
 
-      const res = await runQuery({
-        query: clean,
-        sourceScope: overrideScopes ?? scopes,
-      });
-
-      setTurns((prev) =>
-        prev.map((turn) => {
-          if (turn.id !== turnId) return turn;
-          if (res.kind === "blocked") {
-            return {
-              ...turn,
-              loading: false,
-              blocked: true,
-              answer: res.data.refusal_response,
-              latencyMs: res.data.latency_ms,
-              guardrail: {
-                injection_detected: true,
-                pii_redacted: false,
-                masked_entities: [],
-                blocked_chunk_ids: [],
-                context_pii_redacted_count: 0,
-                citation_entailment_passed: false,
-                average_entailment: 0,
-                stripped_claims_count: 0,
-                overall_status: "BLOCKED",
-              },
-              crag: {
-                route: "BLOCKED",
-                sub_queries_generated: 0,
-                documents_retrieved: 0,
-                average_relevance_score: 0,
-                query_reformulation_triggered: false,
-                rewrite_attempts: 0,
-                cache_hit: false,
-                cache_similarity: null,
-                llm_tier_used: "layer1_guardrail",
-                llm_model_used: "injection-scanner",
-                llm_fallback_triggered: false,
-                node_trace: ["input_guardrails"],
-              },
-            };
-          }
-          if (res.kind === "offline") {
-            return {
-              ...turn,
-              loading: false,
-              offlineHint: true,
-              answer:
-                "Backend API is not running at localhost:8000. Start FastAPI (`uv run uvicorn src.main:app --port 8000`) to run live queries across Jira, Gmail, and Notion.",
-            };
-          }
-          return {
-            ...turn,
-            loading: false,
-            threadId: res.data.thread_id,
-            answer: res.data.answer,
-            citations: res.data.citations,
-            guardrail: res.data.guardrail_status,
-            crag: res.data.crag_metadata,
-            latencyMs: res.data.latency_ms,
-            pendingAction: res.data.pending_action,
-          };
-        })
+      await streamQuery(
+        {
+          query: clean,
+          sourceScope: overrideScopes ?? scopes,
+        },
+        {
+          onNode: (node) => {
+            setTurns((prev) =>
+              prev.map((turn) =>
+                turn.id === turnId
+                  ? { ...turn, liveNodes: [...(turn.liveNodes || []), node] }
+                  : turn
+              )
+            );
+          },
+          onToken: (token) => {
+            setTurns((prev) =>
+              prev.map((turn) =>
+                turn.id === turnId
+                  ? { ...turn, answer: `${turn.answer || ""}${token}` }
+                  : turn
+              )
+            );
+          },
+          onCitation: (cit) => {
+            setTurns((prev) =>
+              prev.map((turn) => {
+                if (turn.id !== turnId) return turn;
+                if (turn.citations.some((c) => c.source_id === cit.source_id)) return turn;
+                return { ...turn, citations: [...turn.citations, cit] };
+              })
+            );
+          },
+          onBlocked: (refusal) => {
+            setTurns((prev) =>
+              prev.map((turn) =>
+                turn.id === turnId
+                  ? {
+                      ...turn,
+                      loading: false,
+                      blocked: true,
+                      answer: refusal,
+                    }
+                  : turn
+              )
+            );
+          },
+          onResult: (data) => {
+            setTurns((prev) =>
+              prev.map((turn) => {
+                if (turn.id !== turnId) return turn;
+                const blocked = data.guardrail_status?.overall_status === "BLOCKED";
+                return {
+                  ...turn,
+                  loading: false,
+                  blocked,
+                  threadId: data.thread_id,
+                  answer: blocked
+                    ? turn.answer || data.answer || "Request blocked by security guardrails."
+                    : data.answer || turn.answer,
+                  citations: data.citations.length > 0 ? data.citations : turn.citations,
+                  guardrail: data.guardrail_status,
+                  crag: data.crag_metadata,
+                  latencyMs: data.latency_ms,
+                  pendingAction: data.pending_action,
+                };
+              })
+            );
+          },
+          onOffline: () => {
+            setTurns((prev) =>
+              prev.map((turn) =>
+                turn.id === turnId
+                  ? {
+                      ...turn,
+                      loading: false,
+                      offlineHint: true,
+                      answer:
+                        "Backend API is not running at localhost:8000. Start FastAPI (`uv run uvicorn src.main:app --port 8000`) to run live streaming queries.",
+                    }
+                  : turn
+              )
+            );
+          },
+        }
       );
       setLoading(false);
     },
@@ -255,6 +278,19 @@ function ChatWorkspaceInner() {
                   guardrail={turn.guardrail}
                   latencyMs={turn.latencyMs}
                 />
+
+                {turn.loading && turn.liveNodes && turn.liveNodes.length > 0 ? (
+                  <div className="mb-3 flex flex-wrap gap-1.5 font-mono text-[10.5px] text-[#57534E]">
+                    {turn.liveNodes.map((node, idx) => (
+                      <span
+                        key={`${node}-${idx}`}
+                        className="rounded bg-[#F4F3EF] px-2 py-0.5 text-[#1C1917]"
+                      >
+                        {node}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
 
                 {!turn.loading && turn.citations.length > 0 ? (
                   <SourceStrip

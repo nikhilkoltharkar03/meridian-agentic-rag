@@ -333,3 +333,177 @@ export async function deleteDocument(sourceId: string): Promise<void> {
     throw new Error(`Delete failed (HTTP ${res.status})`);
   }
 }
+
+export interface RankedCandidateDTO {
+  chunk: {
+    chunk_id: string;
+    source_type: SourceType;
+    source_id: string;
+    title: string;
+    text: string;
+    url: string;
+  };
+  dense_rank: number | null;
+  dense_score: number | null;
+  sparse_rank: number | null;
+  sparse_score: number | null;
+  rrf_score: number;
+  rerank_score: number | null;
+}
+
+export interface RetrievalSearchResponse {
+  query: string;
+  candidates: RankedCandidateDTO[];
+  dense_top: RankedCandidateDTO[];
+  sparse_top: RankedCandidateDTO[];
+  total_candidates_fused: number;
+  average_relevance_score: number;
+  crag_threshold: number;
+  crag_passed: boolean;
+  timings: {
+    dense_ms: number;
+    sparse_ms: number;
+    fusion_ms: number;
+    rerank_ms: number;
+    total_ms: number;
+  };
+}
+
+export interface VectorPoint3D {
+  id: string;
+  label: string;
+  source: "query" | SourceType;
+  x: number;
+  y: number;
+  z: number;
+  is_top_match: boolean;
+}
+
+export interface Vectors3DResponse {
+  query: string | null;
+  total_points: number;
+  top_neighbor_ids: string[];
+  points: VectorPoint3D[];
+}
+
+export async function searchHybridRetrieval(
+  query: string,
+  topK = 5
+): Promise<RetrievalSearchResponse | null> {
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/v1/retrieval/search`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query, top_k: topK }),
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as RetrievalSearchResponse;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchVectorCloud(
+  query?: string
+): Promise<Vectors3DResponse | null> {
+  try {
+    const qs = query?.trim() ? `?query=${encodeURIComponent(query.trim())}` : "";
+    const res = await fetch(`${API_BASE_URL}/api/v1/retrieval/vectors${qs}`, {
+      cache: "no-store",
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as Vectors3DResponse;
+  } catch {
+    return null;
+  }
+}
+
+export async function streamQuery(
+  params: {
+    query: string;
+    threadId?: string;
+    sourceScope?: SourceType[];
+    includeAdversarial?: boolean;
+    bypassCache?: boolean;
+  },
+  handlers: {
+    onNode?: (node: string) => void;
+    onToken?: (token: string) => void;
+    onCitation?: (citation: CitationItem) => void;
+    onBlocked?: (refusal: string) => void;
+    onResult?: (result: QueryResponse) => void;
+    onOffline?: (message: string) => void;
+  }
+): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE_URL}/api/v1/query/stream`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        query: params.query,
+        thread_id: params.threadId,
+        options: {
+          source_scope: params.sourceScope || [],
+          include_adversarial: Boolean(params.includeAdversarial),
+          bypass_cache: Boolean(params.bypassCache),
+        },
+      }),
+    });
+  } catch (err) {
+    handlers.onOffline?.(err instanceof Error ? err.message : "Backend server unreachable.");
+    return;
+  }
+
+  if (!res.ok || !res.body) {
+    handlers.onOffline?.(`Stream error (HTTP ${res.status}).`);
+    return;
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    let boundary = buffer.indexOf("\n\n");
+    while (boundary !== -1) {
+      const frame = buffer.slice(0, boundary);
+      buffer = buffer.slice(boundary + 2);
+
+      let eventName = "message";
+      const dataLines: string[] = [];
+      for (const line of frame.split("\n")) {
+        if (line.startsWith("event:")) eventName = line.slice(6).trim();
+        if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+      }
+      if (dataLines.length === 0) {
+        boundary = buffer.indexOf("\n\n");
+        continue;
+      }
+
+      try {
+        const payload = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
+        if (eventName === "node_complete" && typeof payload.node === "string") {
+          handlers.onNode?.(payload.node);
+        } else if (eventName === "token_stream" && typeof payload.token === "string") {
+          handlers.onToken?.(payload.token);
+        } else if (eventName === "citation_verified" && payload.citation) {
+          handlers.onCitation?.(payload.citation as CitationItem);
+        } else if (eventName === "security_violation") {
+          handlers.onBlocked?.(
+            String(payload.refusal_response || "Request blocked by security guardrails.")
+          );
+        } else if (eventName === "stream_result") {
+          handlers.onResult?.(payload as unknown as QueryResponse);
+        }
+      } catch {
+        // Ignore malformed partial frame
+      }
+      boundary = buffer.indexOf("\n\n");
+    }
+  }
+}
