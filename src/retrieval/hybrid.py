@@ -57,6 +57,47 @@ class HybridRetriever:
         """Return total indexed document chunks in the backing ChromaDB store."""
         return self._vector_store.count()
 
+    def list_documents(self) -> list[WorkspaceDocumentChunk]:
+        """Return all document chunks currently indexed in ChromaDB."""
+        return self._vector_store.get_all_documents()
+
+    def ingest_chunks(self, chunks: list[WorkspaceDocumentChunk]) -> int:
+        """Embed `chunks`, upsert into ChromaDB, and rebuild the in-memory BM25 index.
+
+        Args:
+            chunks: Normalized chunks ready for dense + sparse indexing.
+
+        Returns:
+            Number of chunks upserted.
+        """
+        if not chunks:
+            return 0
+        embeddings = self._embedder.embed_documents([chunk.text for chunk in chunks])
+        count = self._vector_store.upsert_documents(chunks, embeddings)
+        self.refresh_bm25()
+        return count
+
+    def delete_source(self, source_id: str) -> int:
+        """Delete every chunk belonging to `source_id` and refresh BM25.
+
+        Args:
+            source_id: Logical document ID such as `DOC-101`.
+
+        Returns:
+            Number of chunks removed.
+        """
+        target = source_id.strip().upper()
+        to_delete = [
+            chunk.chunk_id
+            for chunk in self._vector_store.get_all_documents()
+            if chunk.source_id.upper() == target
+        ]
+        if not to_delete:
+            return 0
+        removed = self._vector_store.delete_by_ids(to_delete)
+        self.refresh_bm25()
+        return removed
+
     def refresh_bm25(self, chunks: list[WorkspaceDocumentChunk] | None = None) -> int:
         """Rebuild the in-memory BM25 index after new documents are ingested.
 

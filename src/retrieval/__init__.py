@@ -8,6 +8,7 @@ from src.retrieval.fusion import (
     tokenize_for_bm25,
 )
 from src.retrieval.hybrid import HybridRetriever
+from src.retrieval.ingest import chunk_text, extract_text_from_upload, ingest_document
 from src.retrieval.reranker import FlashRankReranker, RerankerService
 from src.retrieval.schemas import (
     CachedResponse,
@@ -31,7 +32,10 @@ __all__ = [
     "RetrievalResult",
     "RetrievalTimings",
     "SemanticCache",
+    "chunk_text",
     "compute_crag_relevance",
+    "extract_text_from_upload",
+    "ingest_document",
     "reciprocal_rank_fusion",
     "tokenize_for_bm25",
 ]

@@ -25,7 +25,7 @@ class ProposedAction(BaseModel):
 class CitationItem(BaseModel):
     """Verified source citation attached to the synthesized assistant response."""
 
-    source_type: Literal["jira", "gmail", "notion"]
+    source_type: Literal["jira", "gmail", "notion", "upload"]
     source_id: str
     title: str
     snippet: str

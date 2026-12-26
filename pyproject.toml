@@ -18,6 +18,7 @@ retrieval = [
   "chromadb>=1.0.0",
   "fastembed>=0.6.0",
   "flashrank>=0.2.10",
+  "pypdf>=7.4.2",
 ]
 agents = [
   "langgraph>=1.0.8",

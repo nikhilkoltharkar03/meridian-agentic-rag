@@ -139,3 +139,39 @@ class MCPToolsResponse(BaseModel):
     server_name: str
     sandbox_mode: bool
     tools: list[MCPToolDescriptor] = Field(default_factory=list)
+
+
+class IndexedDocumentSummary(BaseModel):
+    """Summary of one logical document indexed in ChromaDB."""
+
+    source_id: str
+    source_type: Literal["jira", "gmail", "notion", "upload"]
+    title: str
+    chunk_count: int = Field(..., ge=1)
+    char_count: int = Field(..., ge=0)
+    preview: str
+
+
+class DocumentsListResponse(BaseModel):
+    """Response returned by `GET /api/v1/documents`."""
+
+    total_documents: int
+    total_chunks: int
+    documents: list[IndexedDocumentSummary] = Field(default_factory=list)
+
+
+class IngestTextRequest(BaseModel):
+    """JSON body accepted by `POST /api/v1/documents/ingest-text`."""
+
+    title: str = Field(..., min_length=1, max_length=200)
+    text: str = Field(..., min_length=1, max_length=200000)
+
+
+class IngestDocumentResponse(BaseModel):
+    """Confirmation payload returned after indexing a real document."""
+
+    source_id: str
+    title: str
+    chunks_indexed: int
+    total_chunks: int
+    filename: str = ""

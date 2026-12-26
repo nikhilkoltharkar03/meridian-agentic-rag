@@ -8,10 +8,10 @@ import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 from uuid import uuid4
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from langchain_core.messages import HumanMessage
@@ -28,10 +28,14 @@ from src.api_schemas import (
     ApprovalRequest,
     ApprovalResponse,
     CRAGMetadataPayload,
+    DocumentsListResponse,
     GuardrailInspectRequest,
     GuardrailInspectResponse,
     GuardrailStatusPayload,
     HealthResponse,
+    IndexedDocumentSummary,
+    IngestDocumentResponse,
+    IngestTextRequest,
     MCPToolsResponse,
     QueryRequest,
     QueryResponse,
@@ -39,6 +43,7 @@ from src.api_schemas import (
 )
 from src.config import Settings, get_settings
 from src.observability import configure_observability
+from src.retrieval import extract_text_from_upload, ingest_document
 
 logger = logging.getLogger(__name__)
 APP_VERSION = "0.1.0"
@@ -515,6 +520,156 @@ def create_app(
             last_answer=values.get("verified_answer"),
             last_checkpoint_timestamp=getattr(snapshot, "created_at", None),
         )
+
+    @app.get(
+        "/api/v1/documents",
+        response_model=DocumentsListResponse,
+        tags=["documents"],
+        dependencies=[Depends(_verify_auth)],
+    )
+    async def list_indexed_documents(request: Request) -> DocumentsListResponse:
+        d: AgentDependencies = request.app.state.deps
+        if d.retriever is None:
+            return DocumentsListResponse(total_documents=0, total_chunks=0, documents=[])
+
+        chunks = d.retriever.list_documents()
+        grouped: dict[str, dict[str, Any]] = {}
+        for chunk in chunks:
+            entry = grouped.get(chunk.source_id)
+            if entry is None:
+                preview = " ".join(chunk.text.split())
+                if len(preview) > 160:
+                    preview = preview[:157].rsplit(" ", 1)[0] + "..."
+                grouped[chunk.source_id] = {
+                    "source_id": chunk.source_id,
+                    "source_type": chunk.source_type,
+                    "title": chunk.title,
+                    "chunk_count": 1,
+                    "char_count": len(chunk.text),
+                    "preview": preview,
+                }
+            else:
+                entry["chunk_count"] += 1
+                entry["char_count"] += len(chunk.text)
+
+        summaries = [
+            IndexedDocumentSummary.model_validate(item)
+            for item in sorted(
+                grouped.values(), key=lambda x: (x["source_type"] != "upload", x["source_id"])
+            )
+        ]
+        return DocumentsListResponse(
+            total_documents=len(summaries),
+            total_chunks=len(chunks),
+            documents=summaries,
+        )
+
+    @app.post(
+        "/api/v1/documents/ingest",
+        response_model=IngestDocumentResponse,
+        tags=["documents"],
+        dependencies=[Depends(_verify_auth)],
+    )
+    async def ingest_uploaded_file(
+        request: Request,
+        file: Annotated[UploadFile, File()],
+        title: Annotated[str | None, Form()] = None,
+    ) -> IngestDocumentResponse:
+        d: AgentDependencies = request.app.state.deps
+        if d.retriever is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="ChromaDB HybridRetriever is not initialized.",
+            )
+        filename = file.filename or "upload.txt"
+        raw_bytes = await file.read()
+        try:
+            text = extract_text_from_upload(filename, raw_bytes)
+            doc_title = (title or "").strip() or Path(filename).stem.replace("_", " ").replace(
+                "-", " "
+            )
+            source_id, created = ingest_document(
+                d.retriever,
+                title=doc_title,
+                text=text,
+                filename=filename,
+                semantic_cache=d.semantic_cache,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+        return IngestDocumentResponse(
+            source_id=source_id,
+            title=doc_title,
+            chunks_indexed=len(created),
+            total_chunks=d.retriever.document_count,
+            filename=filename,
+        )
+
+    @app.post(
+        "/api/v1/documents/ingest-text",
+        response_model=IngestDocumentResponse,
+        tags=["documents"],
+        dependencies=[Depends(_verify_auth)],
+    )
+    async def ingest_pasted_text(
+        payload: IngestTextRequest,
+        request: Request,
+    ) -> IngestDocumentResponse:
+        d: AgentDependencies = request.app.state.deps
+        if d.retriever is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="ChromaDB HybridRetriever is not initialized.",
+            )
+        try:
+            source_id, created = ingest_document(
+                d.retriever,
+                title=payload.title,
+                text=payload.text,
+                filename=f"{payload.title}.txt",
+                semantic_cache=d.semantic_cache,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+        return IngestDocumentResponse(
+            source_id=source_id,
+            title=payload.title.strip(),
+            chunks_indexed=len(created),
+            total_chunks=d.retriever.document_count,
+            filename=f"{payload.title}.txt",
+        )
+
+    @app.delete(
+        "/api/v1/documents/{source_id}",
+        tags=["documents"],
+        dependencies=[Depends(_verify_auth)],
+    )
+    async def delete_indexed_document(
+        source_id: str,
+        request: Request,
+    ) -> dict[str, Any]:
+        d: AgentDependencies = request.app.state.deps
+        if d.retriever is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="ChromaDB HybridRetriever is not initialized.",
+            )
+        removed = d.retriever.delete_source(source_id)
+        if removed == 0:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Document '{source_id}' was not found.",
+            )
+        if d.semantic_cache is not None:
+            d.semantic_cache.clear()
+        return {
+            "deleted": True,
+            "source_id": source_id.upper(),
+            "chunks_removed": removed,
+            "total_chunks": d.retriever.document_count,
+        }
 
     @app.get("/api/v1/eval/dataset", tags=["evaluations"])
     async def get_eval_dataset() -> dict[str, Any]:

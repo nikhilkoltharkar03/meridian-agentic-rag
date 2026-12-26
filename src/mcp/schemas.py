@@ -52,7 +52,7 @@ class WorkspaceDocumentChunk(BaseModel):
     """Normalized document chunk indexed into ChromaDB and BM25 for hybrid search."""
 
     chunk_id: str
-    source_type: Literal["jira", "gmail", "notion"]
+    source_type: Literal["jira", "gmail", "notion", "upload"]
     source_id: str
     title: str
     text: str

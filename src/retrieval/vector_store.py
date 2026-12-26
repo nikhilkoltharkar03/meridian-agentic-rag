@@ -202,6 +202,20 @@ class ChromaVectorStore:
         chunks.sort(key=lambda c: c.chunk_id)
         return chunks
 
+    def delete_by_ids(self, chunk_ids: list[str]) -> int:
+        """Delete document chunks matching `chunk_ids` from the collection.
+
+        Args:
+            chunk_ids: List of ChromaDB chunk IDs to remove.
+
+        Returns:
+            Number of IDs requested for deletion.
+        """
+        if not chunk_ids:
+            return 0
+        self._collection.delete(ids=chunk_ids)
+        return len(chunk_ids)
+
     def reset(self) -> None:
         """Delete and recreate the collection cleanly."""
         self._client.delete_collection(name=self.collection_name)
