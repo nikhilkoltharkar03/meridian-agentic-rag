@@ -27,10 +27,10 @@ const FALLBACK_STATS = {
 };
 
 const CATEGORY_BARS = [
-  { label: "Single-Hop RAG", count: 15, pct: 100 },
-  { label: "Multi-Hop MCP", count: 20, pct: 95 },
-  { label: "CRAG Abstention", count: 10, pct: 90 },
-  { label: "Adversarial Security", count: 5, pct: 100 },
+  { label: "Multi-Hop MCP", count: 20, pct: 100 },
+  { label: "Single-Hop RAG", count: 15, pct: 75 },
+  { label: "CRAG Abstention", count: 10, pct: 50 },
+  { label: "Adversarial Security", count: 5, pct: 25 },
 ];
 
 export default function EvaluationsPage() {
