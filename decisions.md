@@ -282,6 +282,19 @@ Every file currently in the repository has a clear, single responsibility:
 - **Zero Eval Leakage:** Synthetic training identifiers (`ENG-*`, `MAIL-*`, `DOC-*`, projects `Atlas`..`Zenith`) are completely disjoint from `APOLLO`/`MERIDIAN` eval fixtures so our 3-model ablation numbers remain scientifically honest.
 - **Train on Free Colab T4, Infer on RTX 3050:** Avoids 4 GB VRAM OOM during fine-tuning while fitting the quantized `Q4_K_M` (~1.9 GB) model cleanly inside RTX 3050 VRAM for fast offline Tier 4 inference.
 
+### 11. Next.js 16 Warm Editorial Frontend, Observability & \$0 Deployment (Phase 9)
+| File | Plain-English Purpose | Technical Role |
+| :--- | :--- | :--- |
+| [`src/observability/tracing.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/src/observability/tracing.py) | Optional live performance tracker (LangSmith) that stays quietly turned off when no key is set, so offline demos never break. | `configure_observability()` activating `LANGSMITH_TRACING` + OTEL only when `LANGSMITH_API_KEY` exists. |
+| [`Dockerfile`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/Dockerfile) & [`docker-compose.yml`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/docker-compose.yml) | One-box packaging so the whole system runs identically on our laptop or free Hugging Face Spaces cloud servers (16 GB RAM, port `7860`). | Slim Python 3.12 non-root Docker image (UID 1000) + local full-stack Compose definition. |
+| [`frontend/`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/frontend) | The finished **Warm Editorial Light** website inspired by Claude, Dust, Notion, and Braintrust—zero dark-navy "AI slop," projector-ready readability, 4 purposeful 3D/motion touches, and live API wiring. | Next.js 16 (React 19.2, Turbopack, `proxy.ts`), Tailwind CSS v4 (`@theme inline`), `Newsreader` + `Geist` + `Geist Mono`, `motion/react`, `lucide-react` SVGs, and 4 views (`/`, `/connectors`, `/guardrails`, `/evaluations`). |
+| [`README.md`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/README.md) | Polished portfolio front page summarizing verified metrics, architecture, quick-start commands, and \$0 cloud deployment. | Root GitHub repository documentation. |
+
+**Key Phase 9 Decisions:**
+- **Lightweight Canvas 3D over Heavy WebGL Bundles:** `HeroOrb3D` and `VectorSpace3D` render crisp 60fps interactive 3D projections on native `<canvas>` with full `prefers-reduced-motion` support—delivering tactile depth with zero GPU compatibility failures or bloated JS bundles.
+- **Standalone Graceful Frontend:** Every UI view connects live to FastAPI (`http://localhost:8000`) while displaying clean fallback states when previewed without the backend running.
+- **`GET /api/v1/eval/dataset` Endpoint:** Exposes the verified 50-pair Golden Dataset directly to the Evaluations view so reviewers can search, filter, and click any test case straight into live Chat.
+
 ---
 
 ## 📝 Living Log Policy
