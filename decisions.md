@@ -295,6 +295,19 @@ Every file currently in the repository has a clear, single responsibility:
 - **Standalone Graceful Frontend:** Every UI view connects live to FastAPI (`http://localhost:8000`) while displaying clean fallback states when previewed without the backend running.
 - **`GET /api/v1/eval/dataset` Endpoint:** Exposes the verified 50-pair Golden Dataset directly to the Evaluations view so reviewers can search, filter, and click any test case straight into live Chat.
 
+### 12. Production Hardening — Sandbox Fallbacks → Real Live Engine (Post-Phase 9)
+| Step / Commit | Plain-English Change | Technical Rationale |
+| :--- | :--- | :--- |
+| **Live Groq & Citation Fix** (`6f31661`) | Switched to an active fast Groq model and fixed how citations attach to fallback answers after live testing revealed retired model names and a split-period bug. | `llama-3.3-70b-versatile` / `llama-3.1-8b-instant` returned `404` on the live Groq account; migrated defaults to **`qwen/qwen3.8-27b`** (`HTTP 200`, `0` wasted reasoning tokens, `0.55–1.26s`). Moved `[SOURCE_ID]` before trailing `.` in `synthesize_offline_grounded_fallback()` and raised rewrite `max_tokens` to `200`. |
+| **6 Browser QA Polish Fixes** (`b61df06`–`5e0ebb0`) | Fixed every tiny visual/UX snag found by our live Chrome walkthrough across all 4 pages in 6 separate commits. | Added `frontend/app/icon.svg` (kills `/favicon.ico` 404); included **all** verified `claim.citations` + word-boundary snippet trim in `_build_citations()`; surfaced `llm_model_used` in `ReasoningLine`; added `Escape` close & bottom scroll clearance to `CitationSheet`; fixed `/guardrails` blocked label & `0.95` tick position; scaled `/evaluations` coverage bars proportionally (`20/15/10/5`). |
+| **#1 Live Hybrid Retrieval & Cache** (`52956f3`) | Turned on our **real** local vector search, proofreader, and instant memory cache so repeated questions answer in ~40ms with **0 AI API calls**. | Seeded `data/chroma_db` with 15 `BAAI/bge-small-en-v1.5` (384-dim) ONNX vectors, pre-warmed `FlashRank` (`ms-marco-TinyBERT-L-2-v2`, `0.993` on `JIRA-1042`), and auto-wired `HybridRetriever` + `SemanticCache` inside `build_default_dependencies()` (`app_env != "test"`). Live proof: cold `2,608 ms` (`tier1_groq`) → repeat **`39.54 ms`** (`semantic_cache`, `sim=1.0`, **66× faster**, `0` Groq calls). |
+| **#2 Real Document Upload & Ingestion** (`a2055cd`, `3444bac`) | Added a real uploader so you can drop in your **own PDFs, Markdown, or notes** instead of only using the 16 dummy records. | Added pure-Python `pypdf==7.4.2`, [`src/retrieval/ingest.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/src/retrieval/ingest.py) (word-safe overlapping chunker, monotonic `DOC-101+` IDs, auto `BM25` refresh + `SemanticCache` invalidation), `source_type="upload"` native `[DOC-101]` citation support, 4 REST routes (`GET/POST/DELETE /api/v1/documents*`), [`tests/test_ingest.py`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/tests/test_ingest.py) (`83/83` tests passing), and [`document-uploader.tsx`](file:///c:/Users/HP/Downloads/Agentic%20RAG%20System%20with%20Evaluation%20&%20Guardrails/frontend/components/connectors/document-uploader.tsx) on `/connectors`. |
+
+**Upcoming Hardening Steps (Tracked One by One):**
+- **#3:** Real-time SSE token streaming in `Chat` (`/api/v1/query/stream`) + `POST /api/v1/retrieval/search` powering a live RRF Inspector and live 3D ChromaDB embedding cloud on `/connectors`.
+- **#4:** Optional neural ML guardrails (`DeBERTa-v3` NLI cross-encoder, Microsoft Presidio, `llm-guard`).
+- **#5–#9:** Live Jira/Notion/Gmail OAuth CRUD, Gemini free-tier project + Ollama `Meridian-3B-QLoRA` training, real Ragas 50-pair ablation, Neon Postgres checkpointer + HF Spaces/Vercel deployment, and optional LangSmith OTEL.
+
 ---
 
 ## 📝 Living Log Policy
