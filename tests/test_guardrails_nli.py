@@ -126,3 +126,21 @@ def test_deberta_nli_scorer_engine_name() -> None:
     scorer = DebertaNLIScorer(use_onnx_int8=True, local_files_only=True)
     assert "nli-deberta-v3-small" in scorer.engine_name
     assert "ONNX int8" in scorer.engine_name
+
+
+def test_output_verifier_accepts_multi_citation_union_and_rejects_fabricated() -> None:
+    """Multi-source claims pass when the union of cited chunks entails both facts."""
+    verifier = OutputCitationVerifier(scorer=TokenOverlapNLIScorer(), entailment_threshold=0.80)
+    sources = {
+        "JIRA-1042": "Migration script 042 fails table lock on users table.",
+        "GMAIL-892": "DBA team will deploy the patch at 16:00 UTC today.",
+    }
+    response = (
+        "Migration script 042 fails table lock and DBA team will deploy at 16:00 UTC today "
+        "[JIRA-1042] [GMAIL-892]. "
+        "Mars servers crashed at 23:59 UTC next year [JIRA-1042] [GMAIL-892]."
+    )
+    report = verifier.verify(response, sources)
+    assert report.stripped_count == 1
+    assert "16:00 UTC today" in report.verified_text
+    assert "Mars servers" not in report.verified_text

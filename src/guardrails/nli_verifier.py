@@ -335,6 +335,16 @@ class OutputCitationVerifier:
                     best_score = candidate
                     best_source_id = source_id
 
+            # Multi-source sentences (e.g., "[JIRA-1042] [GMAIL-892]") often combine
+            # complementary facts split across chunks. Check the concatenated union
+            # premise when no single cited chunk alone clears the entailment gate.
+            if len(valid_sources) > 1 and best_score.entailment < self.entailment_threshold:
+                union_premise = "\n\n".join(sources_by_id[sid] for sid in valid_sources)
+                union_candidate = self.scorer.score(union_premise, hypothesis)
+                if union_candidate.entailment > best_score.entailment:
+                    best_score = union_candidate
+                    best_source_id = valid_sources[0]
+
             cited_scores.append(best_score.entailment)
             is_entailed = (
                 best_score.entailment >= self.entailment_threshold
