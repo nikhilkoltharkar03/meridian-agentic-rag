@@ -41,7 +41,7 @@ class Settings(BaseSettings):
     groq_fast_model: str = "qwen/qwen3.8-27b"
 
     google_api_key: str = ""
-    gemini_tier1_flash_model: str = "gemini-2.5-flash"
+    gemini_tier1_flash_model: str = "gemini-3.5-flash-lite"
     gemini_fast_router_model: str = "gemini-3.5-flash-lite"
 
     openrouter_api_key: str = ""

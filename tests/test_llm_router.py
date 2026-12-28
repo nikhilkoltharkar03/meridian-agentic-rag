@@ -70,7 +70,9 @@ def test_extract_source_scope_and_deterministic_routing() -> None:
 async def test_four_tier_router_fails_over_cleanly() -> None:
     """Router advances across failed tiers (429 / timeout) until a healthy tier answers."""
     t1 = _FakeProvider("tier1_groq", "groq", "llama-3.3-70b-versatile", error=RuntimeError("429"))
-    t2 = _FakeProvider("tier2_gemini", "gemini", "gemini-2.5-flash", error=TimeoutError("timeout"))
+    t2 = _FakeProvider(
+        "tier2_gemini", "gemini", "gemini-3.5-flash-lite", error=TimeoutError("timeout")
+    )
     t3 = _FakeProvider(
         "tier3_openrouter", "openrouter", "openrouter/free", response="OK [JIRA-1042]"
     )
