@@ -1,4 +1,4 @@
-"""Checkpointer factory honoring `Settings.checkpointer_type`."""
+"""Checkpointer factory honoring `Settings.checkpointer_type` (`memory`, `sqlite`, `postgres`)."""
 
 from __future__ import annotations
 
@@ -23,8 +23,9 @@ async def create_checkpointer(settings: Settings | None = None) -> AsyncIterator
         An initialized LangGraph checkpointer compatible with `StateGraph.compile()`.
 
     Raises:
-        NotImplementedError: If `checkpointer_type == "postgres"` before
-            `langgraph-checkpoint-postgres` is installed and configured.
+        ValueError: If `checkpointer_type == "postgres"` and `postgres_uri` is empty.
+        RuntimeError: If `checkpointer_type == "postgres"` and
+            `langgraph-checkpoint-postgres` is not installed.
     """
     active = settings or get_settings()
     if active.checkpointer_type == "memory":
@@ -38,7 +39,20 @@ async def create_checkpointer(settings: Settings | None = None) -> AsyncIterator
             yield saver
         return
 
-    raise NotImplementedError(
-        "CHECKPOINTER_TYPE='postgres' requires `langgraph-checkpoint-postgres` "
-        "and a valid POSTGRES_URI (configured in Phase 9 production deployment)."
-    )
+    postgres_uri = active.postgres_uri.strip()
+    if not postgres_uri:
+        raise ValueError(
+            "CHECKPOINTER_TYPE='postgres' requires a non-empty POSTGRES_URI "
+            "(e.g., Neon Serverless Postgres connection string)."
+        )
+    try:
+        from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+    except ImportError as exc:
+        raise RuntimeError(
+            "Install `langgraph-checkpoint-postgres` and `psycopg[binary]` to enable "
+            "CHECKPOINTER_TYPE='postgres'."
+        ) from exc
+
+    async with AsyncPostgresSaver.from_conn_string(postgres_uri) as saver:
+        await saver.setup()
+        yield saver
