@@ -144,3 +144,32 @@ def test_output_verifier_accepts_multi_citation_union_and_rejects_fabricated() -
     assert report.stripped_count == 1
     assert "16:00 UTC today" in report.verified_text
     assert "Mars servers" not in report.verified_text
+
+
+def test_output_verifier_uses_sentence_level_premise_fallback() -> None:
+    """When full chunk dilutes a scorer, matching an individual sentence rescues valid claims."""
+
+    class _LengthSensitiveScorer:
+        def score(self, premise: str, hypothesis: str) -> NLIScore:
+            if len(premise) > 90:
+                return NLIScore(entailment=0.20, neutral=0.75, contradiction=0.05)
+            if "$18,500/month" in premise and "$18,500/month" in hypothesis:
+                return NLIScore(entailment=0.99, neutral=0.005, contradiction=0.005)
+            return NLIScore(entailment=0.01, neutral=0.01, contradiction=0.98)
+
+    verifier = OutputCitationVerifier(scorer=_LengthSensitiveScorer(), entailment_threshold=0.95)
+    sources = {
+        "NOTION-08": (
+            "All Apollo production clusters must stay inside Q4 FinOps allocations. "
+            "The approved Q4 cloud infrastructure cap is $18,500/month. "
+            "Overage alerts fire automatically at 85% utilization."
+        )
+    }
+    report = verifier.verify(
+        "The approved Q4 cloud infrastructure cap is $18,500/month [NOTION-08]. "
+        "The approved Q4 cloud infrastructure cap is $95,000/month [NOTION-08].",
+        sources,
+    )
+    assert report.stripped_count == 1
+    assert "$18,500/month" in report.verified_text
+    assert "$95,000/month" not in report.verified_text

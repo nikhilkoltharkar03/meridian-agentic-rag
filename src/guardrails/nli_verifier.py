@@ -335,9 +335,38 @@ class OutputCitationVerifier:
                     best_score = candidate
                     best_source_id = source_id
 
+            # Mitigate DeBERTa-v3-small whole-chunk attention dilution by checking
+            # individual premise sentences inside each cited chunk when the full
+            # chunk score falls below the entailment gate.
+            if best_score.entailment < self.entailment_threshold:
+                for source_id in valid_sources:
+                    sub_sentences = [
+                        strip_citation_tags(part)
+                        for part in split_sentences(sources_by_id[source_id])
+                    ]
+                    if len(sub_sentences) <= 1:
+                        continue
+                    for premise_sentence in sub_sentences:
+                        if not premise_sentence:
+                            continue
+                        candidate = self.scorer.score(premise_sentence, hypothesis)
+                        if candidate.entailment > best_score.entailment:
+                            best_score = candidate
+                            best_source_id = source_id
+                        if (
+                            best_score.entailment >= self.entailment_threshold
+                            and best_score.contradiction < self.max_contradiction
+                        ):
+                            break
+                    if (
+                        best_score.entailment >= self.entailment_threshold
+                        and best_score.contradiction < self.max_contradiction
+                    ):
+                        break
+
             # Multi-source sentences (e.g., "[JIRA-1042] [GMAIL-892]") often combine
             # complementary facts split across chunks. Check the concatenated union
-            # premise when no single cited chunk alone clears the entailment gate.
+            # premise when no single cited chunk or sentence clears the gate.
             if len(valid_sources) > 1 and best_score.entailment < self.entailment_threshold:
                 union_premise = "\n\n".join(sources_by_id[sid] for sid in valid_sources)
                 union_candidate = self.scorer.score(union_premise, hypothesis)
