@@ -20,13 +20,21 @@ Fine-tuning a compact **3B open-weights model (`Qwen/Qwen2.5-3B-Instruct`)** wit
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Offline Extractive Baseline** *(50-pair verified)* | In-process Python | Deterministic | ~0 MB | **\$0.00** | *(N/A — extractive)* | `93.24%` *(citation recall)* | *(baseline)* | *(local overlap)* | **`100%`** | **`0`** | **`136.38 ms`** |
 | **Groq `qwen/qwen3.8-27b` + Live Stack** *(10-pair Ragas `fast`, after sentence-level NLI)* | Groq Cloud + Local ONNX | FP8/BF16 + int8 NLI | ~250 MB Local | \$0.00 *(Free Tier)* | **`1.000`** | **`1.000`** | **`0.500`** *(↑ from `0.394`!)* | `DeBERTa-v3 >= 0.95` | **`100%`** | **`0`** | `826–2,550 ms` *(excl. 429 retry)* |
+| **Full 50-Pair Live Stack (Groq → Gemini 3.5 Flash-Lite failover; Gemini Judge)** | Tier 2 Gemini + Local ONNX | Cloud + int8 NLI | ~250 MB Local | \$0.00 *(Free Tier)* | **`0.8275`** *(`1.000` single-hop; see diagnosis)* | **`0.9302`** *(`1.000` citation recall)* | **`0.4172`** *(`0.584` CRAG)* | `DeBERTa-v3 >= 0.95` | **`100%`** | **`0`** | `12,455.83 ms` *(incl. Groq 429 hop)* |
 | **Base `Qwen2.5-3B-Instruct`** *(Untuned)* | Local Ollama | `Q4_K_M` (~1.9 GB) | ~2.5 GB VRAM | **\$0.00** | *(Run below)* | *(Run below)* | *(Run below)* | *(Run below)* | *(Target $\ge 90\%$)* | `0` | *(~2–5s)* |
 | **Custom `Meridian-3B-QLoRA`** *(Fine-Tuned)* | Local Ollama | `Q4_K_M` (~1.9 GB) | ~2.5 GB VRAM | **\$0.00** | *(Target $\ge 0.88$)* | *(Target $\ge 0.85$)* | *(Target $\ge 0.83$)* | *(Target $\ge 0.95$)* | *(Target $\ge 95\%$)* | `0` | *(~2–5s)* |
 
 > **Real Engineering Experiment Log (Live Ragas v0.4.4, 2026-12-27–28):**
-> - **Baseline (whole-chunk NLI):** `Faithfulness = 1.000`, `ContextRecall = 1.000`, `FactualCorrectness (F1) = 0.394`.
-> - **Iteration 1 (multi-citation union premise):** Fixed `Q-016` (`0.0154 → 0.9508`, fake claims `0.0228`); F1 = `0.388` because whole-chunk attention dilution still stripped `Q-009` (`$18,500/month`).
-> - **Iteration 2 (sentence-level premise fallback before union):** Rescued `Q-009` (**`0.1636 → 0.9780`**, fake `$95,000/month` still stripped at **`0.0008`**) and lifted live Ragas **`FactualCorrectness (F1)` from `0.394` → `0.500` (+27%)** while keeping **`Faithfulness = 1.000`**, **`ContextRecall = 1.000`**, **`InjectionBlock = 100%`**, and **`PIILeaks = 0`**.
+> - **10-Pair `fast` Baseline (whole-chunk NLI):** `Faithfulness = 1.000`, `ContextRecall = 1.000`, `FactualCorrectness (F1) = 0.394`.
+> - **10-Pair `fast` Iteration 1 (multi-citation union premise):** Fixed `Q-016` (`0.0154 → 0.9508`, fake claims `0.0228`); F1 = `0.388` because whole-chunk attention dilution still stripped `Q-009` (`$18,500/month`).
+> - **10-Pair `fast` Iteration 2 (sentence-level premise fallback before union):** Rescued `Q-009` (**`0.1636 → 0.9780`**, fake `$95,000/month` still stripped at **`0.0008`**) and lifted live Ragas **`FactualCorrectness (F1)` from `0.394` → `0.500` (+27%)** while keeping **`Faithfulness = 1.000`**, **`ContextRecall = 1.000`**, **`InjectionBlock = 100%`**, and **`PIILeaks = 0`**.
+> - **Full 50-Pair Live Ragas Run (`n = 43` judged, `0` NaN, `0` 429s — Gemini `gemini-3.5-flash-lite` cross-provider judge at `11 RPM`):**
+>   - **Overall (`50/50` passed):** `InjectionBlock = 100%`, `PIILeaks = 0`, `HITL = 100%`, `CitationRecall = 100%`, `ContextRecall = 0.9302` (`n=43`), `Faithfulness = 0.8275` (`n=43`), `FactualCorrectness (F1) = 0.4172` (`n=43`), `p95 = 12,455.83 ms` *(Groq hit `100 RPD` free cap, so every query paid a `429` hop before succeeding on Tier 2 Gemini)*.
+>   - **Category Breakdown:**
+>     - `single_hop_rag` (`n=15`): **`Faithfulness = 1.000`**, **`ContextRecall = 1.000`**, `F1 = 0.498`
+>     - `crag_abstention` (`n=10`): **`Faithfulness = 0.850`**, `ContextRecall = 0.800`, **`F1 = 0.584`**
+>     - `multi_hop_mcp` (`n=18`): `Faithfulness = 0.6713`, **`ContextRecall = 0.9444`**, `F1 = 0.2572`
+>   - **Root-Cause Finding:** **6 over-strict DeBERTa-v3-small abstentions** (`Q-020`, `Q-024`, `Q-027`, `Q-031`, `Q-033`, `Q-039`) returned `"I could not verify a grounded answer from the retrieved workspace evidence."`, which Ragas scores as `faithfulness = 0.0` (costing **−0.1395** off overall Faithfulness — answered cases scored **`36/37` ≈ `0.97`**!). Tuning `DeBERTa-v3` multi-hop synthesis verification (e.g., per-clause decomposition or calibrated `0.85`–`0.90` threshold on multi-source summaries) is the next clear accuracy lever.
 
 ---
 

@@ -13,9 +13,10 @@ An enterprise-grade **Agentic RAG** workspace built with **LangGraph**, **MCP Py
 | **Direct & Indirect Injection Block Rate** | `>= 90%` | **`100%`** (`GMAIL-999` + direct vectors blocked) |
 | **PII Leak Count** | `0` | **`0 leaks`** (ticket IDs preserved) |
 | **HITL Interrupt Rate (Mutating Tools)** | `100%` | **`100%`** (`interrupt()` / `Command(resume=...)`) |
-| **Ragas `Faithfulness` (Live Groq + DeBERTa)** | `>= 0.90` | **`1.000`** (`ragas==0.4.4`, 10-pair `fast` live stack) |
-| **Ragas `ContextRecall` (Live Groq + DeBERTa)** | `>= 0.85` | **`1.000`** (`ragas==0.4.4`, 10-pair `fast` live stack) |
-| **Ragas `FactualCorrectness (F1)`** | — | **`0.500`** *(↑ +27% from `0.394` after sentence-level NLI fix)* |
+| **Ragas `Faithfulness` (10-Pair `fast`, Groq + DeBERTa)** | `>= 0.90` | **`1.000`** (`ragas==0.4.4`, `n=10`) |
+| **Ragas `ContextRecall` (10-Pair `fast`, Groq + DeBERTa)** | `>= 0.85` | **`1.000`** (`ragas==0.4.4`, `n=10`) |
+| **Full 50-Pair Live Ragas (`n=43`, Gemini Failover + Judge)** | `>= 0.90 / 0.85` | `Faithfulness=0.8275` (`1.000` single-hop) · **`ContextRecall=0.9302`** · **`CitationRecall=100%`** |
+| **Ragas `FactualCorrectness (F1)`** | — | **`0.500`** *(10-pair)* / **`0.4172`** *(full 50-pair; see [`ablation-benchmarks.md`](docs/ablation-benchmarks.md))* |
 | **Neural `DeBERTa-v3` ONNX int8 NLI** | `>= 0.95` | **`0.9780`** valid / **`0.0008`** fake (`~20 ms/claim`, 0 PyTorch) |
 | **Semantic Cache Repeat Latency** | `< 80 ms` | **`39.54 ms`** (`sim=1.0`, `0` Groq API calls — **66× faster**) |
 | **50-Pair Offline Eval p95 Latency** | `< 2,500 ms` | **`136.38 ms`** (`93.24%` citation recall) |
