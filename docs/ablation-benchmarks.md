@@ -19,11 +19,14 @@ Fine-tuning a compact **3B open-weights model (`Qwen/Qwen2.5-3B-Instruct`)** wit
 | Model Variant | Runtime | Weights / Quant | VRAM / RAM | API Cost / 1k Queries | Faithfulness (Ragas) | Context Recall | Factual Correctness | Citation NLI ($\ge 0.95$) | Injection Block | PII Leaks | p95 Latency |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Offline Extractive Baseline** *(50-pair verified)* | In-process Python | Deterministic | ~0 MB | **\$0.00** | *(N/A — extractive)* | `93.24%` *(citation recall)* | *(baseline)* | *(local overlap)* | **`100%`** | **`0`** | **`136.38 ms`** |
-| **Groq `qwen/qwen3.8-27b` + Live Stack** *(10-pair Ragas `fast`, verified)* | Groq Cloud + Local ONNX | FP8/BF16 + int8 NLI | ~250 MB Local | \$0.00 *(Free Tier)* | **`1.000`** | **`1.000`** | `0.394` *(see note below)* | `DeBERTa-v3 >= 0.95` | **`100%`** | **`0`** | `618–2,383 ms` *(excl. 429 retry)* |
+| **Groq `qwen/qwen3.8-27b` + Live Stack** *(10-pair Ragas `fast`, after sentence-level NLI)* | Groq Cloud + Local ONNX | FP8/BF16 + int8 NLI | ~250 MB Local | \$0.00 *(Free Tier)* | **`1.000`** | **`1.000`** | **`0.500`** *(↑ from `0.394`!)* | `DeBERTa-v3 >= 0.95` | **`100%`** | **`0`** | `826–2,550 ms` *(excl. 429 retry)* |
 | **Base `Qwen2.5-3B-Instruct`** *(Untuned)* | Local Ollama | `Q4_K_M` (~1.9 GB) | ~2.5 GB VRAM | **\$0.00** | *(Run below)* | *(Run below)* | *(Run below)* | *(Run below)* | *(Target $\ge 90\%$)* | `0` | *(~2–5s)* |
 | **Custom `Meridian-3B-QLoRA`** *(Fine-Tuned)* | Local Ollama | `Q4_K_M` (~1.9 GB) | ~2.5 GB VRAM | **\$0.00** | *(Target $\ge 0.88$)* | *(Target $\ge 0.85$)* | *(Target $\ge 0.83$)* | *(Target $\ge 0.95$)* | *(Target $\ge 95\%$)* | `0` | *(~2–5s)* |
 
-> **Real Engineering Finding (Live Ragas Diagnosis, 2026-12-27–28):** Achieving **`Faithfulness = 1.000`** and **`ContextRecall = 1.000`** with zero hallucinations proved retrieval and grounding end-to-end. Adding multi-citation union-premise scoring lifted `Q-016` from `0.0154` → **`0.9508`** (while fake claims remained `0.0228`). However, overall `FactualCorrectness (F1)` stayed **`0.388`–`0.394`** because we caught **DeBERTa-v3-small whole-chunk attention dilution**: even a verbatim `NOTION-08` sentence scored `0.1636` entail / `0.8129` neutral against the full multi-sentence chunk (vs. **`0.9951`** after removing `"The"`). **Next clean upgrade:** sentence-level premise matching inside each cited chunk.
+> **Real Engineering Experiment Log (Live Ragas v0.4.4, 2026-12-27–28):**
+> - **Baseline (whole-chunk NLI):** `Faithfulness = 1.000`, `ContextRecall = 1.000`, `FactualCorrectness (F1) = 0.394`.
+> - **Iteration 1 (multi-citation union premise):** Fixed `Q-016` (`0.0154 → 0.9508`, fake claims `0.0228`); F1 = `0.388` because whole-chunk attention dilution still stripped `Q-009` (`$18,500/month`).
+> - **Iteration 2 (sentence-level premise fallback before union):** Rescued `Q-009` (**`0.1636 → 0.9780`**, fake `$95,000/month` still stripped at **`0.0008`**) and lifted live Ragas **`FactualCorrectness (F1)` from `0.394` → `0.500` (+27%)** while keeping **`Faithfulness = 1.000`**, **`ContextRecall = 1.000`**, **`InjectionBlock = 100%`**, and **`PIILeaks = 0`**.
 
 ---
 
