@@ -29,7 +29,7 @@
 |---|---|---|---|---|
 | **Agent Orchestrator** | **LangGraph** | `^1.0.8` | Cyclic state graph & HITL coordination | Native `interrupt()` checkpoints vs AutoGen / CrewAI brittle state loops |
 | **Primary Cloud LLM** | **Groq Llama 3.3 70B + 8B** | `llama-3.3-70b-versatile`, `llama-3.1-8b-instant` | Fast synthesis (70B) & control nodes (8B) | ~476 tok/s, ~1,000 RPD (70B) + high RPD headroom (8B) |
-| **Cloud Failover Pool** | **Gemini + OpenRouter** | `gemini-2.5-flash`, `gemini-3.5-flash-lite`, `openrouter/free` | Multi-provider failover & Ragas judge | Independent free quotas + cross-provider judging |
+| **Cloud Failover Pool** | **Gemini + OpenRouter** | `gemini-3.5-flash-lite`, `openrouter/free` | Multi-provider failover & Ragas judge | Independent free quotas + cross-provider judging |
 | **Custom Local SLM** | **Meridian-3B-QLoRA (Ollama)** | `Qwen2.5-3B-Instruct` QLoRA (`GGUF Q4_K_M`) | Unlimited offline/privacy fallback & thesis ablation | \$0 unlimited local inference via Unsloth QLoRA + Ollama |
 | **Dense Embeddings** | **FastEmbed** | `bge-small-en-v1.5` | 384-dimensional dense vector embeddings | ONNX runtime executed on CPU (<150MB RAM), zero API limits |
 | **Sparse Retrieval** | **rank-bm25** | `BM25Okapi` | Keyword frequency & exact match scoring | Lightweight, complimentary to semantic dense search |
@@ -61,7 +61,7 @@
   * **Rule-First Routing & FlashRank CRAG:** Deterministic routing for `@source`/ticket IDs (`<1ms`) + using `FlashRank` cross-encoder scores directly as the CRAG threshold (`<0.70`) eliminates 1–5 LLM grading calls per query.
 * **Tier 1 Primary Cloud: Groq (`llama-3.3-70b-versatile` + `llama-3.1-8b-instant`)**
   * `70B` handles final grounded synthesis (~476 tok/s, ~1,000 RPD, capped at `max_tokens=600`); `8B Instant` handles ambiguous routing/query rewrites with significantly higher daily quota.
-* **Tier 2 & 3 Cloud Failover: Google Gemini (`gemini-2.5-flash` / `gemini-3.5-flash-lite`) $\rightarrow$ OpenRouter (`openrouter/free`)**
+* **Tier 2 & 3 Cloud Failover: Google Gemini (`gemini-3.5-flash-lite`) $\rightarrow$ OpenRouter (`openrouter/free`)**
   * Seamless failover via LangChain `with_fallbacks` and cross-provider Ragas judging (so generator and judge don't compete for the same RPM bucket).
 * **Tier 4 Unlimited Local / Privacy Mode: Custom Fine-Tuned `Meridian-3B-QLoRA` (Ollama)**
   * Fine-tuned from `Qwen/Qwen2.5-3B-Instruct` for free on Google Colab T4 using **Unsloth + TRL QLoRA** on ~1,500 citation-grounded RAG samples, quantized to **`GGUF Q4_K_M` (~1.9 GB)**, and served locally at `http://localhost:11434/v1` (see `docs/fine-tuning-spec.md`).
@@ -98,7 +98,7 @@
   * Requires explicit human approval via API/UI to proceed.
 * **Output Entailment Layer:**
   * **DeBERTa-v3-small NLI Cross-Encoder (ONNX int8):** Computes mathematical entailment probabilities between generated statements and source citations in $<15\text{ms}$ per sentence on CPU.
-  * **Pydantic v2 (`^2.11`) + Instructor (`^1.7`):** Enforces strict structured JSON schemas on all agent outputs via the unified `instructor.from_provider("groq/llama-3.3-70b-versatile")` / `instructor.from_provider("google/gemini-2.5-flash")` interface.
+  * **Pydantic v2 (`^2.11`) + Instructor (`^1.7`):** Enforces strict structured JSON schemas on all agent outputs via the unified `instructor.from_provider("groq/llama-3.3-70b-versatile")` / `instructor.from_provider("google/gemini-3.5-flash-lite")` interface.
 
 ### 2.6 Automated Evaluation & Benchmarking
 * **Ragas Metrics Suite (`^0.2.15+`):**
