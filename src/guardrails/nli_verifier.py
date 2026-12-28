@@ -12,7 +12,10 @@ from src.guardrails.schemas import (
     OutputGuardrailResult,
 )
 
-_CITATION_PATTERN = re.compile(r"\[([A-Z]+-\d+)\]")
+_CITATION_PATTERN = re.compile(r"\[([A-Z]+-\d+(?:\s*,\s*[A-Z]+-\d+)*)\]")
+_CITATION_ID_PATTERN = re.compile(r"[A-Z]+-\d+")
+_MARKDOWN_BULLET_RE = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+")
+_MARKDOWN_EMPH_RE = re.compile(r"\*\*|__|`")
 _ABBREVIATIONS = ("e.g.", "i.e.", "mr.", "mrs.", "ms.", "dr.", "vs.", "etc.")
 _STOPWORDS = frozenset(
     {
@@ -53,21 +56,30 @@ def extract_citations(text: str) -> list[str]:
     """
     seen: set[str] = set()
     ordered: list[str] = []
-    for match in _CITATION_PATTERN.findall(text):
-        if match not in seen:
-            seen.add(match)
-            ordered.append(match)
+    for group in _CITATION_PATTERN.findall(text):
+        for match in _CITATION_ID_PATTERN.findall(group):
+            if match not in seen:
+                seen.add(match)
+                ordered.append(match)
     return ordered
 
 
 def strip_citation_tags(sentence: str) -> str:
-    """Remove inline `[SOURCE_ID]` markers before NLI premise-hypothesis scoring."""
+    """Remove inline `[SOURCE_ID]` and comma-separated citation brackets before NLI scoring."""
     cleaned = _CITATION_PATTERN.sub("", sentence)
     return re.sub(r"\s+([.,!?;:])", r"\1", re.sub(r"\s{2,}", " ", cleaned)).strip()
 
 
+def _normalize_hypothesis(sentence: str) -> str:
+    """Strip citations and markdown bullets/emphasis strictly for NLI premise comparison."""
+    cleaned = strip_citation_tags(sentence)
+    cleaned = _MARKDOWN_BULLET_RE.sub("", cleaned)
+    cleaned = _MARKDOWN_EMPH_RE.sub("", cleaned)
+    return " ".join(cleaned.split()).strip().rstrip(".")
+
+
 def split_sentences(text: str) -> list[str]:
-    """Split prose into sentences while preserving decimals, versions, and abbreviations.
+    """Split prose into sentences on punctuation and line breaks, preserving abbreviations.
 
     Args:
         text: Synthesized assistant response text.
@@ -75,31 +87,28 @@ def split_sentences(text: str) -> list[str]:
     Returns:
         Non-empty stripped sentence strings.
     """
-    normalized = " ".join(text.split())
-    if not normalized:
-        return []
-
     sentences: list[str] = []
-    start = 0
-    length = len(normalized)
-
-    for idx, ch in enumerate(normalized):
-        if ch not in ".!?":
+    for raw_line in text.splitlines():
+        normalized = " ".join(raw_line.split())
+        if not normalized:
             continue
-        # Require whitespace after punctuation (or end of string) to split
-        if idx + 1 < length and normalized[idx + 1] != " ":
-            continue
-        segment = normalized[start : idx + 1].strip()
-        lower_seg = segment.lower()
-        if ch == "." and any(lower_seg.endswith(abbr) for abbr in _ABBREVIATIONS):
-            continue
-        if segment:
-            sentences.append(segment)
-        start = idx + 1
-
-    trailing = normalized[start:].strip()
-    if trailing:
-        sentences.append(trailing)
+        start = 0
+        length = len(normalized)
+        for idx, ch in enumerate(normalized):
+            if ch not in ".!?":
+                continue
+            if idx + 1 < length and normalized[idx + 1] != " ":
+                continue
+            segment = normalized[start : idx + 1].strip()
+            lower_seg = segment.lower()
+            if ch == "." and any(lower_seg.endswith(abbr) for abbr in _ABBREVIATIONS):
+                continue
+            if segment:
+                sentences.append(segment)
+            start = idx + 1
+        trailing = normalized[start:].strip()
+        if trailing:
+            sentences.append(trailing)
     return sentences
 
 
@@ -326,7 +335,7 @@ class OutputCitationVerifier:
                 )
                 continue
 
-            hypothesis = strip_citation_tags(sentence)
+            hypothesis = _normalize_hypothesis(sentence)
             best_source_id = valid_sources[0]
             best_score = NLIScore(entailment=0.0, neutral=1.0, contradiction=0.0)
             for source_id in valid_sources:

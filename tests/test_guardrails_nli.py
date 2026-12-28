@@ -173,3 +173,30 @@ def test_output_verifier_uses_sentence_level_premise_fallback() -> None:
     assert report.stripped_count == 1
     assert "$18,500/month" in report.verified_text
     assert "$95,000/month" not in report.verified_text
+
+
+def test_extract_and_verify_comma_separated_multi_citations_and_markdown() -> None:
+    """Comma-separated `[A-1, B-2]` tags and markdown bullets verify without dropping IDs."""
+    from src.guardrails.nli_verifier import extract_citations, split_sentences
+
+    assert extract_citations("Cap is $18,500 [NOTION-08, GMAIL-901].") == [
+        "NOTION-08",
+        "GMAIL-901",
+    ]
+    assert split_sentences("Summary:\n\n* **JIRA-1048** is blocked [JIRA-1048].") == [
+        "Summary:",
+        "* **JIRA-1048** is blocked [JIRA-1048].",
+    ]
+
+    verifier = OutputCitationVerifier(scorer=TokenOverlapNLIScorer(), entailment_threshold=0.80)
+    sources = {
+        "NOTION-08": "Approved Q4 cloud cap is $18,500/month for Apollo.",
+        "GMAIL-901": "Finance signed off on the Q4 cloud cap.",
+    }
+    report = verifier.verify(
+        "* **Approved Q4 cloud cap** is $18,500/month for Apollo [NOTION-08, GMAIL-901].",
+        sources,
+    )
+    assert report.passed is True
+    assert report.stripped_count == 0
+    assert report.claims[0].citations == ["NOTION-08", "GMAIL-901"]
