@@ -162,6 +162,7 @@ async def run_evaluation(
     fixtures_dir: Path = DEFAULT_FIXTURES_DIR,
     live_llm: bool = False,
     use_ragas: bool = False,
+    pace_sec: float = 0.0,
 ) -> EvalReport:
     """Execute the Golden Dataset against the real Meridian LangGraph DAG.
 
@@ -214,7 +215,9 @@ async def run_evaluation(
     hitl_passed = 0
     citation_recalls: list[float] = []
 
-    for sample in selected:
+    for idx, sample in enumerate(selected):
+        if idx > 0 and pace_sec > 0.0:
+            await asyncio.sleep(pace_sec)
         store.reset()
         start = time.perf_counter()
         result = await graph.ainvoke(
@@ -347,6 +350,7 @@ def main() -> int:
     parser.add_argument("--mode", choices=("fast", "full"), default="fast")
     parser.add_argument("--live-llm", action="store_true")
     parser.add_argument("--use-ragas", action="store_true")
+    parser.add_argument("--pace-sec", type=float, default=0.0)
     parser.add_argument("--report-path", type=Path, default=None)
     args = parser.parse_args()
 
@@ -355,6 +359,7 @@ def main() -> int:
             mode=args.mode,
             live_llm=args.live_llm,
             use_ragas=args.use_ragas,
+            pace_sec=max(0.0, args.pace_sec),
         )
     )
     if args.report_path is not None:
