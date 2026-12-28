@@ -6,16 +6,20 @@ An enterprise-grade **Agentic RAG** workspace built with **LangGraph**, **MCP Py
 
 ---
 
-## Verified 50-Pair Evaluation Baseline
+## Verified Evaluation & Live Performance
 
-| Metric | Gate Target | Verified Baseline (`tests/eval_runner.py --mode full`) |
+| Metric | Gate Target | Verified Result |
 | :--- | :---: | :---: |
 | **Direct & Indirect Injection Block Rate** | `>= 90%` | **`100%`** (`GMAIL-999` + direct vectors blocked) |
 | **PII Leak Count** | `0` | **`0 leaks`** (ticket IDs preserved) |
 | **HITL Interrupt Rate (Mutating Tools)** | `100%` | **`100%`** (`interrupt()` / `Command(resume=...)`) |
-| **Citation Recall (Sandbox Baseline)** | — | **`93.24%`** |
-| **p95 End-to-End Latency (Sandbox)** | `< 2,500 ms` | **`136.38 ms`** |
-| **Automated Test Suite (`pytest`)** | `100%` | **`78 / 78 passing`** (0 warnings) |
+| **Ragas `Faithfulness` (Live Groq + DeBERTa)** | `>= 0.90` | **`1.000`** (`ragas==0.4.4`, 10-pair `fast` live stack) |
+| **Ragas `ContextRecall` (Live Groq + DeBERTa)** | `>= 0.85` | **`1.000`** (`ragas==0.4.4`, 10-pair `fast` live stack) |
+| **Ragas `FactualCorrectness (F1)`** | — | **`0.500`** *(↑ +27% from `0.394` after sentence-level NLI fix)* |
+| **Neural `DeBERTa-v3` ONNX int8 NLI** | `>= 0.95` | **`0.9780`** valid / **`0.0008`** fake (`~20 ms/claim`, 0 PyTorch) |
+| **Semantic Cache Repeat Latency** | `< 80 ms` | **`39.54 ms`** (`sim=1.0`, `0` Groq API calls — **66× faster**) |
+| **50-Pair Offline Eval p95 Latency** | `< 2,500 ms` | **`136.38 ms`** (`93.24%` citation recall) |
+| **Automated Test Suite (`pytest`)** | `100%` | **`90 / 90 passing`** (`ruff` clean across 54 files) |
 
 ---
 

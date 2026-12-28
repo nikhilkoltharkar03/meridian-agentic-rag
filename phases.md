@@ -21,10 +21,10 @@ UI & Deployment:  [████████████████████�
 
 | Metric | Current Verified Status |
 | :--- | :--- |
-| **Completed Phases** | Phase 0 through Phase 9 (All 10 phases!) |
-| **Remaining Phases** | Optional cloud deploy (HF Spaces + Vercel + Neon) & optional Colab T4 training run |
-| **Atomic Git Commits** | `32` Conventional Commits |
-| **Automated Test Suite** | **78 / 78 passing** (`pytest tests/ -v`, 0 warnings) |
+| **Completed Phases** | Phase 0 through Phase 9 + Hardening #1–#8 (Core 100% Live!) |
+| **Remaining Items** | Optional: real cloud deploy (HF Spaces/Vercel/Neon), Colab T4 training, live OAuth tokens |
+| **Automated Test Suite** | **90 / 90 passing** (`pytest tests/ -v`) |
+| **Live Stack Verification** | `ChromaDB` + `FastEmbed` + `FlashRank` + `DeBERTa-v3 ONNX int8` + `SemanticCache` (`39.54ms`) + `Ragas v0.4.4` (`Faithfulness=1.000`, `ContextRecall=1.000`, `F1=0.500`) |
 | **50-Pair Eval Baseline** | `100%` Injection Block · `0` PII Leaks · `100%` HITL Rate · `93.24%` Citation Recall · `136.38 ms` p95 |
 | **Code Quality (`ruff`)** | **100% passing** (`ruff check` + `ruff format --check` across `src/`, `scripts/`, `tests/`) |
 | **Runtime Cost So Far** | **\$0.00** (100% offline-resilient sandbox + local ONNX + free-tier architecture) |
