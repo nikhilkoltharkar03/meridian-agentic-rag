@@ -23,7 +23,7 @@ UI & Deployment:  [████████████████████�
 | :--- | :--- |
 | **Completed Phases** | Phase 0 through Phase 9 + Hardening #1–#8 (Core 100% Live!) |
 | **Remaining Items** | Optional: real cloud deploy (HF Spaces/Vercel/Neon), Colab T4 training, live OAuth tokens |
-| **Automated Test Suite** | **90 / 90 passing** (`pytest tests/ -v`) |
+| **Automated Test Suite** | **91 / 91 passing** (`pytest tests/ -v`) |
 | **Live Stack Verification** | `ChromaDB` + `FastEmbed` + `FlashRank` + `DeBERTa-v3 ONNX int8` + `SemanticCache` (`39.54ms`) + 3 Cloud LLM Tiers (`Groq` → `Gemini 3.5 Flash-Lite` → `OpenRouter`) + **Full 50-Pair Ragas v0.4.4** (`n=43`, `ContextRecall=0.9302`, `Faithfulness=0.8275` [`1.000` single-hop], `F1=0.4172`, `CitationRecall=100%`) |
 | **50-Pair Eval Baseline** | `100%` Injection Block · `0` PII Leaks · `100%` HITL Rate · `93.24%` Citation Recall · `136.38 ms` p95 |
 | **Code Quality (`ruff`)** | **100% passing** (`ruff check` + `ruff format --check` across `src/`, `scripts/`, `tests/`) |
