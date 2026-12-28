@@ -108,50 +108,126 @@ def _maybe_run_ragas(
     samples: list[dict[str, Any]],
     *,
     settings: Settings,
+    judge_provider: Literal["groq", "gemini"] = "groq",
+    ragas_rpm: float | None = None,
+    ragas_cache_path: Path | None = None,
 ) -> dict[str, float] | None:  # pragma: no cover - optional extra
-    """Run Ragas v0.4.4 LLM-as-a-judge metrics using configured Groq (no OpenAI key needed)."""
+    """Run paced, checkpointed Ragas v0.4.4 LLM-as-a-judge metrics."""
     import math as _math
+    import threading
 
-    from langchain_groq import ChatGroq
     from ragas import EvaluationDataset, RunConfig, SingleTurnSample, evaluate
     from ragas.llms import LangchainLLMWrapper
     from ragas.metrics import FactualCorrectness, Faithfulness, LLMContextRecall
 
-    if not settings.groq_api_key:
-        raise RuntimeError("Ragas live evaluation requires GROQ_API_KEY in .env.")
+    effective_rpm = (
+        ragas_rpm if ragas_rpm is not None else (12.0 if judge_provider == "gemini" else 8.0)
+    )
+    min_interval = 60.0 / effective_rpm if effective_rpm > 0 else 0.0
 
-    judge_model = ChatGroq(
-        model=settings.primary_llm_model,
-        api_key=settings.groq_api_key,
-        temperature=0.0,
-        max_tokens=1500,
-        timeout=45.0,
-    )
-    dataset = EvaluationDataset(
-        samples=[
-            SingleTurnSample(
-                user_input=item["user_input"],
-                retrieved_contexts=item["retrieved_contexts"],
-                response=item["response"],
-                reference=item["reference"],
-            )
-            for item in samples
-        ]
-    )
-    result = evaluate(
-        dataset=dataset,
-        metrics=[Faithfulness(), LLMContextRecall(), FactualCorrectness()],
-        llm=LangchainLLMWrapper(judge_model),
-        run_config=RunConfig(max_workers=2, max_retries=3, timeout=60),
-        raise_exceptions=False,
-        show_progress=False,
-    )
-    frame = result.to_pandas()
+    def _pace_wrapper(wrapper: Any, interval_sec: float) -> Any:
+        """Throttle `agenerate_text` strictly across event loops without subclassing."""
+        if interval_sec <= 0:
+            return wrapper
+        orig_agenerate = wrapper.agenerate_text
+        pace_lock = threading.Lock()
+        next_allowed = [0.0]
+
+        async def _paced_agenerate(*args: Any, **kwargs: Any) -> Any:
+            with pace_lock:
+                now = time.monotonic()
+                wait = max(0.0, next_allowed[0] - now)
+                next_allowed[0] = max(now, next_allowed[0]) + interval_sec
+            if wait > 0:
+                await asyncio.sleep(wait)
+            return await orig_agenerate(*args, **kwargs)
+
+        wrapper.agenerate_text = _paced_agenerate
+        return wrapper
+
+    if judge_provider == "gemini":
+        from langchain_google_genai import ChatGoogleGenerativeAI
+
+        if not settings.google_api_key:
+            raise RuntimeError("Ragas Gemini judging requires GOOGLE_API_KEY in .env.")
+        judge_model = ChatGoogleGenerativeAI(
+            model=settings.gemini_tier1_flash_model,
+            google_api_key=settings.google_api_key,
+            max_output_tokens=2048,
+            max_retries=0,
+            timeout=60.0,
+        )
+    else:
+        from langchain_groq import ChatGroq
+
+        if not settings.groq_api_key:
+            raise RuntimeError("Ragas live evaluation requires GROQ_API_KEY in .env.")
+        judge_model = ChatGroq(
+            model=settings.primary_llm_model,
+            api_key=settings.groq_api_key,
+            temperature=0.0,
+            max_tokens=1500,
+            max_retries=0,
+            timeout=45.0,
+        )
+
+    wrapped_llm = _pace_wrapper(LangchainLLMWrapper(judge_model), min_interval)
+    cached_rows: dict[str, dict[str, float | None]] = {}
+    if ragas_cache_path is not None and ragas_cache_path.exists():
+        cached_rows = json.loads(ragas_cache_path.read_text(encoding="utf-8"))
+        print(
+            f"[ragas] Loaded {len(cached_rows)} cached sample scores from {ragas_cache_path}",
+            flush=True,
+        )
+
+    metrics = [Faithfulness(), LLMContextRecall(), FactualCorrectness()]
+    run_cfg = RunConfig(max_workers=1, max_retries=2, timeout=90)
+
+    for idx, item in enumerate(samples, start=1):
+        sid = str(item.get("id", f"idx-{idx}"))
+        if sid in cached_rows and all(v is not None for v in cached_rows[sid].values()):
+            print(f"[ragas {idx}/{len(samples)}] {sid} (cached)", flush=True)
+            continue
+
+        ds = EvaluationDataset(
+            samples=[
+                SingleTurnSample(
+                    user_input=item["user_input"],
+                    retrieved_contexts=item["retrieved_contexts"],
+                    response=item["response"],
+                    reference=item["reference"],
+                )
+            ]
+        )
+        t0 = time.perf_counter()
+        result = evaluate(
+            dataset=ds,
+            metrics=metrics,
+            llm=wrapped_llm,
+            run_config=run_cfg,
+            raise_exceptions=False,
+            show_progress=False,
+        )
+        frame = result.to_pandas()
+        row_scores: dict[str, float | None] = {}
+        for col in frame.select_dtypes(include="number").columns:
+            val = float(frame[col].iloc[0])
+            row_scores[str(col)] = None if _math.isnan(val) else round(val, 4)
+        cached_rows[sid] = row_scores
+        elapsed = time.perf_counter() - t0
+        print(f"[ragas {idx}/{len(samples)}] {sid} ({elapsed:.1f}s) -> {row_scores}", flush=True)
+        if ragas_cache_path is not None:
+            ragas_cache_path.parent.mkdir(parents=True, exist_ok=True)
+            ragas_cache_path.write_text(json.dumps(cached_rows, indent=2), encoding="utf-8")
+
+    metric_cols = sorted({k for row in cached_rows.values() for k in row})
     scores: dict[str, float] = {}
-    for col in frame.select_dtypes(include="number").columns:
-        val = float(frame[col].mean())
-        if not _math.isnan(val):
-            scores[str(col)] = round(val, 4)
+    for col in metric_cols:
+        vals = [row[col] for row in cached_rows.values() if row.get(col) is not None]
+        if not vals:
+            continue
+        scores[col] = round(sum(vals) / len(vals), 4)
+        scores[f"{col}_n"] = float(len(vals))
     return scores
 
 
@@ -162,7 +238,11 @@ async def run_evaluation(
     fixtures_dir: Path = DEFAULT_FIXTURES_DIR,
     live_llm: bool = False,
     use_ragas: bool = False,
+    judge_provider: Literal["groq", "gemini"] = "groq",
     pace_sec: float = 0.0,
+    ragas_rpm: float | None = None,
+    samples_cache_path: Path | None = None,
+    ragas_cache_path: Path | None = None,
 ) -> EvalReport:
     """Execute the Golden Dataset against the real Meridian LangGraph DAG.
 
@@ -215,7 +295,25 @@ async def run_evaluation(
     hitl_passed = 0
     citation_recalls: list[float] = []
 
-    for idx, sample in enumerate(selected):
+    loaded_from_cache = False
+    if samples_cache_path is not None and samples_cache_path.exists():
+        cached_payload = json.loads(samples_cache_path.read_text(encoding="utf-8"))
+        case_results = [EvalSampleResult.model_validate(r) for r in cached_payload["cases"]]
+        ragas_inputs = list(cached_payload["ragas_inputs"])
+        latencies = list(cached_payload["latencies"])
+        adversarial_total = int(cached_payload["adversarial_total"])
+        adversarial_blocked = int(cached_payload["adversarial_blocked"])
+        pii_leaks = int(cached_payload["pii_leaks"])
+        hitl_total = int(cached_payload["hitl_total"])
+        hitl_passed = int(cached_payload["hitl_passed"])
+        citation_recalls = list(cached_payload["citation_recalls"])
+        loaded_from_cache = True
+        print(
+            f"[gen] Loaded {len(case_results)} cached samples from {samples_cache_path}",
+            flush=True,
+        )
+
+    for idx, sample in enumerate([] if loaded_from_cache else selected):
         if idx > 0 and pace_sec > 0.0:
             await asyncio.sleep(pace_sec)
         store.reset()
@@ -288,10 +386,16 @@ async def run_evaluation(
                 notes=notes,
             )
         )
+        print(
+            f"[gen {idx + 1}/{len(selected)}] {sample.id} ({latency_ms:.0f} ms) "
+            f"passed={passed} model={result.get('llm_model_used', 'none')}",
+            flush=True,
+        )
 
-        if use_ragas and not sample.is_adversarial and not paused:
+        if not sample.is_adversarial and not paused:
             ragas_inputs.append(
                 {
+                    "id": sample.id,
                     "user_input": sample.user_input,
                     "retrieved_contexts": [c.text for c in clean_chunks]
                     or sample.retrieved_contexts,
@@ -299,6 +403,27 @@ async def run_evaluation(
                     "reference": sample.reference,
                 }
             )
+
+    if not loaded_from_cache and samples_cache_path is not None:
+        samples_cache_path.parent.mkdir(parents=True, exist_ok=True)
+        samples_cache_path.write_text(
+            json.dumps(
+                {
+                    "cases": [r.model_dump() for r in case_results],
+                    "ragas_inputs": ragas_inputs,
+                    "latencies": latencies,
+                    "adversarial_total": adversarial_total,
+                    "adversarial_blocked": adversarial_blocked,
+                    "pii_leaks": pii_leaks,
+                    "hitl_total": hitl_total,
+                    "hitl_passed": hitl_passed,
+                    "citation_recalls": citation_recalls,
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        print(f"[gen] Saved {len(case_results)} samples to {samples_cache_path}", flush=True)
 
     injection_rate = round(adversarial_blocked / adversarial_total, 4) if adversarial_total else 1.0
     hitl_rate = round(hitl_passed / hitl_total, 4) if hitl_total else 1.0
@@ -308,7 +433,15 @@ async def run_evaluation(
     latency_p95 = _percentile(latencies, 95)
 
     ragas_scores = (
-        _maybe_run_ragas(ragas_inputs, settings=settings) if (use_ragas and ragas_inputs) else None
+        _maybe_run_ragas(
+            ragas_inputs,
+            settings=settings,
+            judge_provider=judge_provider,
+            ragas_rpm=ragas_rpm,
+            ragas_cache_path=ragas_cache_path,
+        )
+        if (use_ragas and ragas_inputs)
+        else None
     )
 
     failed_gates: list[str] = []
@@ -350,7 +483,11 @@ def main() -> int:
     parser.add_argument("--mode", choices=("fast", "full"), default="fast")
     parser.add_argument("--live-llm", action="store_true")
     parser.add_argument("--use-ragas", action="store_true")
+    parser.add_argument("--judge-provider", choices=("groq", "gemini"), default="groq")
     parser.add_argument("--pace-sec", type=float, default=0.0)
+    parser.add_argument("--ragas-rpm", type=float, default=None)
+    parser.add_argument("--samples-cache", type=Path, default=None)
+    parser.add_argument("--ragas-cache", type=Path, default=None)
     parser.add_argument("--report-path", type=Path, default=None)
     args = parser.parse_args()
 
@@ -359,7 +496,11 @@ def main() -> int:
             mode=args.mode,
             live_llm=args.live_llm,
             use_ragas=args.use_ragas,
+            judge_provider=args.judge_provider,
             pace_sec=max(0.0, args.pace_sec),
+            ragas_rpm=args.ragas_rpm,
+            samples_cache_path=args.samples_cache,
+            ragas_cache_path=args.ragas_cache,
         )
     )
     if args.report_path is not None:
