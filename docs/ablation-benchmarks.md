@@ -22,7 +22,8 @@ Fine-tuning a compact **3B open-weights model (`Qwen/Qwen2.5-3B-Instruct`)** wit
 | **Groq `qwen/qwen3.8-27b` + Live Stack** *(10-pair Ragas `fast`, after sentence-level NLI)* | Groq Cloud + Local ONNX | FP8/BF16 + int8 NLI | ~250 MB Local | \$0.00 *(Free Tier)* | **`1.000`** | **`1.000`** | **`0.500`** *(↑ from `0.394`!)* | `DeBERTa-v3 >= 0.95` | **`100%`** | **`0`** | `826–2,550 ms` *(excl. 429 retry)* |
 | **Full 50-Pair Live Stack (Groq → Gemini 3.5 Flash-Lite failover; Gemini Judge)** | Tier 2 Gemini + Local ONNX | Cloud + int8 NLI | ~250 MB Local | \$0.00 *(Free Tier)* | **`0.8275`** *(`1.000` single-hop; see diagnosis)* | **`0.9302`** *(`1.000` citation recall)* | **`0.4172`** *(`0.584` CRAG)* | `DeBERTa-v3 >= 0.95` | **`100%`** | **`0`** | `12,455.83 ms` *(incl. Groq 429 hop)* |
 | **Base `Qwen2.5-3B-Instruct`** *(Untuned)* | Local Ollama | `Q4_K_M` (~1.9 GB) | ~2.5 GB VRAM | **\$0.00** | *(Run below)* | *(Run below)* | *(Run below)* | *(Run below)* | *(Target $\ge 90\%$)* | `0` | *(~2–5s)* |
-| **Custom `Meridian-3B-QLoRA`** *(Fine-Tuned)* | Local Ollama | `Q4_K_M` (~1.9 GB) | ~2.5 GB VRAM | **\$0.00** | *(Target $\ge 0.88$)* | *(Target $\ge 0.85$)* | *(Target $\ge 0.83$)* | *(Target $\ge 0.95$)* | *(Target $\ge 95\%$)* | `0` | *(~2–5s)* |
+| **Custom `Meridian-3B-QLoRA v1`** *(50-pair verified, CPU)* | Local `llama-server` (`Q4_K_M`) | `Q4_K_M` (`1.93 GB`) | ~2.5 GB RAM | **\$0.00** | *(52 claims stripped; 15/43 NLI refusals)* | **`98.65%`** *(citation recall)* | *(v2 pending)* | `avg 0.4801` (`DeBERTa >= 0.95`) | **`100%`** | **`0`** | `15.3s` med / `30.7s` p95 *(CPU)* |
+| **Custom `Meridian-3B-QLoRA v2`** *(Target — diverse dataset)* | Local Ollama (RTX 3050) | `Q4_K_M` (~1.93 GB) | ~2.5 GB VRAM | **\$0.00** | *(Target $\ge 0.88$)* | *(Target $\ge 0.85$)* | *(Target $\ge 0.83$)* | *(Target $\ge 0.95$)* | *(Target $\ge 95\%$)* | `0` | *(~2–5s GPU)* |
 
 > **Real Engineering Experiment Log (Live Ragas v0.4.4, 2026-12-27–28):**
 > - **10-Pair `fast` Baseline (whole-chunk NLI):** `Faithfulness = 1.000`, `ContextRecall = 1.000`, `FactualCorrectness (F1) = 0.394`.
@@ -35,6 +36,9 @@ Fine-tuning a compact **3B open-weights model (`Qwen/Qwen2.5-3B-Instruct`)** wit
 >     - `crag_abstention` (`n=10`): **`Faithfulness = 0.850`**, `ContextRecall = 0.800`, **`F1 = 0.584`**
 >     - `multi_hop_mcp` (`n=18`): `Faithfulness = 0.6713`, **`ContextRecall = 0.9444`**, `F1 = 0.2572`
 >   - **Root-Cause Finding:** **6 over-strict DeBERTa-v3-small abstentions** (`Q-020`, `Q-024`, `Q-027`, `Q-031`, `Q-033`, `Q-039`) returned `"I could not verify a grounded answer from the retrieved workspace evidence."`, which Ragas scores as `faithfulness = 0.0` (costing **−0.1395** off overall Faithfulness — answered cases scored **`36/37` ≈ `0.97`**!). Tuning `DeBERTa-v3` multi-hop synthesis verification (e.g., per-clause decomposition or calibrated `0.85`–`0.90` threshold on multi-source summaries) is the next clear accuracy lever.
+> - **Local `Meridian-3B-QLoRA v1` 50-Pair Evaluation (`reports/eval_meridian_v1_local.json`, CPU `llama-server`, `$0.00`):**
+>   - `InjectionBlock = 100%`, `PIILeaks = 0`, `HITL = 100%`, `CitationRecall = 98.65%`, `AvgNLIEntailment = 0.4801`, **`52` claims stripped by `DeBERTa-v3`**, `15/43` full NLI refusals, `0` `[ref-N]` leaks in final answers (leaked in CRAG rewrite probe: `"migration-lock-issue [ref-21]"`), `15.3s` median / `30.7s` p95 on CPU.
+>   - **Diagnosed v1 Overfitting:** Only 3 rigid templates + synthetic `[ref-N]`/`(case #N)`/`(query #N)` noise tags trained for 3 epochs at `lr=2e-4` caused `[ref-21]` emission on rewrites and numeric hallucination (`+$2,500/month` on `NOTION-08` — caught by Layer 3 NLI!). Fixed in `scripts/generate_finetune_dataset.py` **v2** (6 synthesis + 3 abstention + 16 rewrite templates, zero noise tags, `2` epochs / `lr=1e-4`).
 
 ---
 
