@@ -14,6 +14,9 @@ from src.guardrails.schemas import (
 
 _CITATION_PATTERN = re.compile(r"\[([A-Z]+-\d+(?:\s*,\s*[A-Z]+-\d+)*)\]")
 _CITATION_ID_PATTERN = re.compile(r"[A-Z]+-\d+")
+_TRAILING_CITATION_RE = re.compile(
+    r"([.!?])\s+((?:\[[A-Z]+-\d+(?:\s*,\s*[A-Z]+-\d+)*\](?:\s+\[[A-Z]+-\d+(?:\s*,\s*[A-Z]+-\d+)*\])*))(?=\s|$)"
+)
 _MARKDOWN_BULLET_RE = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+")
 _MARKDOWN_EMPH_RE = re.compile(r"\*\*|__|`")
 _ABBREVIATIONS = ("e.g.", "i.e.", "mr.", "mrs.", "ms.", "dr.", "vs.", "etc.")
@@ -92,6 +95,9 @@ def split_sentences(text: str) -> list[str]:
         normalized = " ".join(raw_line.split())
         if not normalized:
             continue
+        normalized = _TRAILING_CITATION_RE.sub(
+            lambda match: f" {match.group(2)}{match.group(1)}", normalized
+        )
         start = 0
         length = len(normalized)
         for idx, ch in enumerate(normalized):
@@ -336,6 +342,20 @@ class OutputCitationVerifier:
                 continue
 
             hypothesis = _normalize_hypothesis(sentence)
+            if not hypothesis:
+                stripped_count += 1
+                cited_scores.append(0.0)
+                claims.append(
+                    ClaimVerification(
+                        sentence=sentence,
+                        citations=citations,
+                        status="STRIPPED",
+                        entailment_score=0.0,
+                        contradiction_score=0.0,
+                        reason="Empty claim text after stripping citation tags.",
+                    )
+                )
+                continue
             best_source_id = valid_sources[0]
             best_score = NLIScore(entailment=0.0, neutral=1.0, contradiction=0.0)
             for source_id in valid_sources:

@@ -200,3 +200,30 @@ def test_extract_and_verify_comma_separated_multi_citations_and_markdown() -> No
     assert report.passed is True
     assert report.stripped_count == 0
     assert report.claims[0].citations == ["NOTION-08", "GMAIL-901"]
+
+
+def test_split_sentences_reattaches_trailing_citations_and_keeps_hallucinations_stripped() -> None:
+    """Orphan trailing citations re-attach before punctuation without weakening NLI gates."""
+    single = split_sentences("The timeout is '2s'. [NOTION-19]")
+    assert single == ["The timeout is '2s' [NOTION-19]."]
+    assert extract_citations(single[0]) == ["NOTION-19"]
+
+    multi = split_sentences("See NOTION-15. [JIRA-1042] [GMAIL-892]")
+    assert multi == ["See NOTION-15 [JIRA-1042] [GMAIL-892]."]
+    assert extract_citations(multi[0]) == ["JIRA-1042", "GMAIL-892"]
+
+    two = split_sentences("First fact. [JIRA-1042] Second fact [GMAIL-892].")
+    assert two == ["First fact [JIRA-1042].", "Second fact [GMAIL-892]."]
+
+    verifier = OutputCitationVerifier(scorer=TokenOverlapNLIScorer(), entailment_threshold=0.80)
+    sources = {"NOTION-08": "Approved Q4 cloud cap is $18,500/month for Apollo."}
+    bad = verifier.verify("Budget is $95,000. [NOTION-08]", sources)
+    assert bad.passed is False
+    assert bad.stripped_count == 1
+    assert "$95,000" not in bad.verified_text
+
+    good = verifier.verify(
+        "Approved Q4 cloud cap is $18,500/month for Apollo. [NOTION-08]", sources
+    )
+    assert good.passed is True
+    assert good.stripped_count == 0
