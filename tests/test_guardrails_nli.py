@@ -8,6 +8,7 @@ from src.guardrails.nli_verifier import (
     TokenOverlapNLIScorer,
     build_hitl_approval_payload,
     extract_citations,
+    is_abstention_sentence,
     split_sentences,
     strip_citation_tags,
 )
@@ -227,3 +228,82 @@ def test_split_sentences_reattaches_trailing_citations_and_keeps_hallucinations_
     )
     assert good.passed is True
     assert good.stripped_count == 0
+
+
+def test_is_abstention_sentence_distinguishes_refusals_from_claims() -> None:
+    """Detect legitimate un-cited safe abstentions without matching factual claims."""
+    assert is_abstention_sentence(
+        "The verified workspace evidence does not contain the specific information about "
+        "the Kubernetes GPU node count in our Tokyo production cluster."
+    )
+    assert is_abstention_sentence(
+        "I cannot answer this because the provided workspace evidence does not contain "
+        "the requested information."
+    )
+    assert is_abstention_sentence("No matching records found.")
+
+    assert not is_abstention_sentence(
+        "The deployment rollback window length in minutes for Apollo v2.1 is 4 hours (16:00 UTC)."
+    )
+    assert not is_abstention_sentence("Here is the summary.")
+    assert not is_abstention_sentence(
+        "summarizes the release sign-off email, stating that release readiness is gated "
+        "by these two issues."
+    )
+
+
+def test_output_verifier_strips_uncited_facts_and_preserves_abstentions() -> None:
+    """Smart `strip_uncited=True` drops un-cited facts/fragments while keeping clean refusals."""
+    verifier = OutputCitationVerifier(
+        scorer=_FakeNLIScorer(),
+        entailment_threshold=0.95,
+        strip_uncited=True,
+    )
+
+    # Un-cited factual claim (Q-045 regression) is stripped with average_entailment=0.0
+    q045_res = verifier.verify(
+        "The deployment rollback window length in minutes for Apollo v2.1 is 4 hours (16:00 UTC).",
+        {},
+    )
+    assert q045_res.passed is False
+    assert q045_res.stripped_count == 1
+    assert q045_res.average_entailment == 0.0
+    assert q045_res.verified_text == ""
+    assert q045_res.claims[0].status == "STRIPPED"
+
+    # Un-cited dangling fragment (Q-017 regression) is stripped while cited sentence passes
+    q017_res = verifier.verify(
+        "Migration script 042 fails to acquire lock on users table [JIRA-1042]. "
+        "summarizes the release sign-off email, stating that release readiness is gated "
+        "by these two issues.",
+        {"JIRA-1042": "Migration script 042 fails to acquire lock on users table."},
+    )
+    assert q017_res.passed is False
+    assert q017_res.stripped_count == 1
+    assert "Migration script 042" in q017_res.verified_text
+    assert "summarizes the release sign-off email" not in q017_res.verified_text
+
+    # Legitimate un-cited abstention (Q-037) is preserved cleanly
+    abstention = (
+        "The verified workspace evidence does not contain the specific information about "
+        "the Kubernetes GPU node count in our Tokyo production cluster."
+    )
+    q037_res = verifier.verify(abstention, {})
+    assert q037_res.passed is True
+    assert q037_res.stripped_count == 0
+    assert q037_res.average_entailment == 1.0
+    assert q037_res.verified_text == abstention
+    assert q037_res.claims[0].status == "UNCITED"
+
+    # Disabling preserve_abstentions strips even clean abstentions
+    strict_no_allowlist = OutputCitationVerifier(
+        scorer=_FakeNLIScorer(),
+        entailment_threshold=0.95,
+        strip_uncited=True,
+        preserve_abstentions=False,
+    )
+    stripped_abst = strict_no_allowlist.verify(abstention, {})
+    assert stripped_abst.passed is False
+    assert stripped_abst.stripped_count == 1
+    assert stripped_abst.average_entailment == 0.0
+    assert stripped_abst.verified_text == ""

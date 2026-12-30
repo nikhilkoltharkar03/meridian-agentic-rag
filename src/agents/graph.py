@@ -236,6 +236,7 @@ def build_default_dependencies(
                 verifier = OutputCitationVerifier(
                     scorer=deberta,
                     entailment_threshold=active.nli_entailment_threshold,
+                    strip_uncited=active.nli_strip_uncited,
                 )
                 logger.info("Wired live neural NLI verifier: %s", deberta.engine_name)
             except Exception as exc:
@@ -247,6 +248,7 @@ def build_default_dependencies(
             verifier = OutputCitationVerifier(
                 scorer=TokenOverlapNLIScorer(),
                 entailment_threshold=0.50,
+                strip_uncited=active.nli_strip_uncited,
             )
     return AgentDependencies(
         settings=active,

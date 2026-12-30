@@ -12,6 +12,7 @@ from src.guardrails.nli_verifier import (
     TokenOverlapNLIScorer,
     build_hitl_approval_payload,
     extract_citations,
+    is_abstention_sentence,
     split_sentences,
 )
 from src.guardrails.pii import PIIRedactor
@@ -48,6 +49,7 @@ __all__ = [
     "TokenOverlapNLIScorer",
     "build_hitl_approval_payload",
     "extract_citations",
+    "is_abstention_sentence",
     "sanitize_retrieved_context",
     "split_sentences",
 ]

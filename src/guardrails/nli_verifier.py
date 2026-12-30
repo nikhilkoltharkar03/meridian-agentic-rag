@@ -46,6 +46,32 @@ _STOPWORDS = frozenset(
         "with",
     }
 )
+_ABSTENTION_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"\bno\s+(?:verified\s+)?(?:workspace\s+)?evidence\b", re.IGNORECASE),
+    re.compile(
+        r"\b(?:workspace\s+evidence|provided\s+(?:workspace\s+)?(?:evidence|documents|context)"
+        r"|retrieved\s+(?:workspace\s+)?(?:evidence|documents|context))"
+        r"\s+(?:does|do)\s+not\s+(?:contain|include|mention|specify|provide)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:cannot|can't|could\s+not|unable\s+to)\s+(?:answer|verify|determine|find|confirm)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:no\s+matching\s+(?:records|documents|evidence)"
+        r"|insufficient\s+(?:verified\s+)?evidence"
+        r"|not\s+found\s+in\s+(?:the\s+)?(?:provided|retrieved|verified)"
+        r"\s+(?:workspace|documents|evidence|context))\b",
+        re.IGNORECASE,
+    ),
+)
+
+
+def is_abstention_sentence(sentence: str) -> bool:
+    """Return `True` when `sentence` is a legitimate safe-abstention statement."""
+    cleaned = sentence.strip()
+    return bool(cleaned and any(pattern.search(cleaned) for pattern in _ABSTENTION_PATTERNS))
 
 
 def extract_citations(text: str) -> list[str]:
@@ -263,6 +289,7 @@ class OutputCitationVerifier:
         entailment_threshold: float = 0.95,
         max_contradiction: float = 0.25,
         strip_uncited: bool = False,
+        preserve_abstentions: bool = True,
     ) -> None:
         """Initialize the output verifier.
 
@@ -271,6 +298,8 @@ class OutputCitationVerifier:
             entailment_threshold: Minimum entailment probability to keep a cited claim.
             max_contradiction: Maximum allowed contradiction probability before stripping.
             strip_uncited: When `True`, drops sentences without inline `[SOURCE_ID]` tags.
+            preserve_abstentions: When `True`, keeps legitimate un-cited safe abstentions
+                even when `strip_uncited=True`.
 
         Raises:
             ValueError: If thresholds lie outside `[0.0, 1.0]`.
@@ -285,6 +314,7 @@ class OutputCitationVerifier:
         self.entailment_threshold = entailment_threshold
         self.max_contradiction = max_contradiction
         self.strip_uncited = strip_uncited
+        self.preserve_abstentions = preserve_abstentions
 
     def verify(
         self,
@@ -310,16 +340,24 @@ class OutputCitationVerifier:
         for sentence in sentences:
             citations = extract_citations(sentence)
             if not citations:
-                status = "STRIPPED" if self.strip_uncited else "UNCITED"
+                is_safe_abstention = self.preserve_abstentions and is_abstention_sentence(sentence)
+                should_strip = self.strip_uncited and not is_safe_abstention
+                status = "STRIPPED" if should_strip else "UNCITED"
+                if is_safe_abstention:
+                    reason = "Safe abstention statement preserved without citation."
+                elif should_strip:
+                    reason = "Un-cited factual claim stripped (no inline citation tag present)."
+                else:
+                    reason = "No inline citation tag present."
                 claims.append(
                     ClaimVerification(
                         sentence=sentence,
                         citations=[],
                         status=status,
-                        reason="No inline citation tag present.",
+                        reason=reason,
                     )
                 )
-                if self.strip_uncited:
+                if should_strip:
                     stripped_count += 1
                 else:
                     kept_sentences.append(sentence)
@@ -438,7 +476,11 @@ class OutputCitationVerifier:
                     )
                 )
 
-        avg_entailment = sum(cited_scores) / len(cited_scores) if cited_scores else 1.0
+        avg_entailment = (
+            sum(cited_scores) / len(cited_scores)
+            if cited_scores
+            else (0.0 if stripped_count > 0 else 1.0)
+        )
         elapsed_ms = round((perf_counter() - start_time) * 1000.0, 2)
 
         return OutputGuardrailResult(

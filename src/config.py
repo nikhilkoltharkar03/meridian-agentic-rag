@@ -74,6 +74,7 @@ class Settings(BaseSettings):
     nli_model_name: str = "cross-encoder/nli-deberta-v3-small"
     nli_use_onnx_int8: bool = True
     nli_entailment_threshold: float = 0.95
+    nli_strip_uncited: bool = True
     prompt_injection_threshold: float = 0.80
     presidio_redact_entities: str = "EMAIL_ADDRESS,PHONE_NUMBER,US_SSN,CREDIT_CARD,API_KEY"
 
