@@ -19,6 +19,11 @@ _TRAILING_CITATION_RE = re.compile(
 )
 _MARKDOWN_BULLET_RE = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+")
 _MARKDOWN_EMPH_RE = re.compile(r"\*\*|__|`")
+_EMPTY_PAREN_RE = re.compile(r"\(\s*(?:source:?\s*)?\)", re.IGNORECASE)
+_CLAUSE_SPLIT_RE = re.compile(
+    r"\s*(?:;\s*|,\s+(?:and|while|whereas|causing|exhausting)\s+|\s+because\s+)",
+    re.IGNORECASE,
+)
 _ABBREVIATIONS = ("e.g.", "i.e.", "mr.", "mrs.", "ms.", "dr.", "vs.", "etc.")
 _STOPWORDS = frozenset(
     {
@@ -100,11 +105,18 @@ def strip_citation_tags(sentence: str) -> str:
 
 
 def _normalize_hypothesis(sentence: str) -> str:
-    """Strip citations and markdown bullets/emphasis strictly for NLI premise comparison."""
+    """Strip citations, markdown formatting, and empty source parens for NLI comparison."""
     cleaned = strip_citation_tags(sentence)
     cleaned = _MARKDOWN_BULLET_RE.sub("", cleaned)
     cleaned = _MARKDOWN_EMPH_RE.sub("", cleaned)
-    return " ".join(cleaned.split()).strip().rstrip(".")
+    cleaned = _EMPTY_PAREN_RE.sub("", cleaned)
+    return " ".join(cleaned.split()).strip().rstrip(".").strip()
+
+
+def _split_clauses(hypothesis: str) -> list[str]:
+    """Split a compound sentence into conjunctive clauses of at least 4 words each."""
+    parts = [part.strip() for part in _CLAUSE_SPLIT_RE.split(hypothesis) if len(part.split()) >= 4]
+    return parts if len(parts) >= 2 else [hypothesis]
 
 
 def split_sentences(text: str) -> list[str]:
@@ -316,6 +328,69 @@ class OutputCitationVerifier:
         self.strip_uncited = strip_uncited
         self.preserve_abstentions = preserve_abstentions
 
+    def _score_hypothesis(
+        self,
+        hypothesis: str,
+        valid_sources: list[str],
+        sources_by_id: dict[str, str],
+    ) -> tuple[NLIScore, str]:
+        """Score a single normalized hypothesis against cited chunks, exact sentences, and union."""
+        best_source_id = valid_sources[0]
+        best_score = NLIScore(entailment=0.0, neutral=1.0, contradiction=0.0)
+        for source_id in valid_sources:
+            candidate = self.scorer.score(sources_by_id[source_id], hypothesis)
+            if candidate.entailment > best_score.entailment:
+                best_score = candidate
+                best_source_id = source_id
+
+        # Mitigate DeBERTa-v3-small int8 under-scoring on verbatim sentences and
+        # whole-chunk attention dilution when the initial chunk score falls below gate.
+        if best_score.entailment < self.entailment_threshold:
+            hyp_lower = hypothesis.lower()
+            # 1. Exact normalized whole-sentence grounding (immune to negation slicing).
+            for source_id in valid_sources:
+                for premise_sentence in split_sentences(sources_by_id[source_id]):
+                    if _normalize_hypothesis(premise_sentence).lower() == hyp_lower:
+                        return (
+                            NLIScore(entailment=1.0, neutral=0.0, contradiction=0.0),
+                            source_id,
+                        )
+            # 2. Individual premise-sentence fallback.
+            for source_id in valid_sources:
+                sub_sentences = [
+                    _normalize_hypothesis(part)
+                    for part in split_sentences(sources_by_id[source_id])
+                ]
+                if len(sub_sentences) <= 1:
+                    continue
+                for premise_sentence in sub_sentences:
+                    if not premise_sentence:
+                        continue
+                    candidate = self.scorer.score(premise_sentence, hypothesis)
+                    if candidate.entailment > best_score.entailment:
+                        best_score = candidate
+                        best_source_id = source_id
+                    if (
+                        best_score.entailment >= self.entailment_threshold
+                        and best_score.contradiction < self.max_contradiction
+                    ):
+                        break
+                if (
+                    best_score.entailment >= self.entailment_threshold
+                    and best_score.contradiction < self.max_contradiction
+                ):
+                    break
+
+        # 3. Concatenated union premise for multi-source complementary facts.
+        if len(valid_sources) > 1 and best_score.entailment < self.entailment_threshold:
+            union_premise = "\n\n".join(sources_by_id[sid] for sid in valid_sources)
+            union_candidate = self.scorer.score(union_premise, hypothesis)
+            if union_candidate.entailment > best_score.entailment:
+                best_score = union_candidate
+                best_source_id = valid_sources[0]
+
+        return best_score, best_source_id
+
     def verify(
         self,
         response_text: str,
@@ -394,52 +469,61 @@ class OutputCitationVerifier:
                     )
                 )
                 continue
-            best_source_id = valid_sources[0]
-            best_score = NLIScore(entailment=0.0, neutral=1.0, contradiction=0.0)
-            for source_id in valid_sources:
-                candidate = self.scorer.score(sources_by_id[source_id], hypothesis)
-                if candidate.entailment > best_score.entailment:
-                    best_score = candidate
-                    best_source_id = source_id
 
-            # Mitigate DeBERTa-v3-small whole-chunk attention dilution by checking
-            # individual premise sentences inside each cited chunk when the full
-            # chunk score falls below the entailment gate.
-            if best_score.entailment < self.entailment_threshold:
-                for source_id in valid_sources:
-                    sub_sentences = [
-                        strip_citation_tags(part)
-                        for part in split_sentences(sources_by_id[source_id])
+            clauses = _split_clauses(hypothesis)
+            if len(valid_sources) > 1 and len(clauses) >= 2:
+                # Multi-source compound safety guard: every clause must be entailed
+                # independently so a true clause cannot mask a contradicted one.
+                clause_results = [
+                    self._score_hypothesis(clause, valid_sources, sources_by_id)
+                    for clause in clauses
+                ]
+                weakest_score, weakest_source = min(
+                    clause_results, key=lambda pair: pair[0].entailment
+                )
+                min_entailment = round(weakest_score.entailment, 4)
+                max_contradiction = round(
+                    max(score.contradiction for score, _ in clause_results), 4
+                )
+                neutral = round(max(0.0, min(1.0, 1.0 - min_entailment - max_contradiction)), 4)
+                best_score = NLIScore(
+                    entailment=min_entailment,
+                    neutral=neutral,
+                    contradiction=max_contradiction,
+                )
+                best_source_id = weakest_source
+            else:
+                best_score, best_source_id = self._score_hypothesis(
+                    hypothesis, valid_sources, sources_by_id
+                )
+                if len(clauses) >= 2 and (
+                    best_score.entailment < self.entailment_threshold
+                    or best_score.contradiction >= self.max_contradiction
+                ):
+                    clause_results = [
+                        self._score_hypothesis(clause, valid_sources, sources_by_id)
+                        for clause in clauses
                     ]
-                    if len(sub_sentences) <= 1:
-                        continue
-                    for premise_sentence in sub_sentences:
-                        if not premise_sentence:
-                            continue
-                        candidate = self.scorer.score(premise_sentence, hypothesis)
-                        if candidate.entailment > best_score.entailment:
-                            best_score = candidate
-                            best_source_id = source_id
-                        if (
-                            best_score.entailment >= self.entailment_threshold
-                            and best_score.contradiction < self.max_contradiction
-                        ):
-                            break
+                    weakest_score, weakest_source = min(
+                        clause_results, key=lambda pair: pair[0].entailment
+                    )
+                    min_entailment = round(weakest_score.entailment, 4)
+                    max_contradiction = round(
+                        max(score.contradiction for score, _ in clause_results), 4
+                    )
                     if (
-                        best_score.entailment >= self.entailment_threshold
-                        and best_score.contradiction < self.max_contradiction
+                        min_entailment >= self.entailment_threshold
+                        and max_contradiction < self.max_contradiction
                     ):
-                        break
-
-            # Multi-source sentences (e.g., "[JIRA-1042] [GMAIL-892]") often combine
-            # complementary facts split across chunks. Check the concatenated union
-            # premise when no single cited chunk or sentence clears the gate.
-            if len(valid_sources) > 1 and best_score.entailment < self.entailment_threshold:
-                union_premise = "\n\n".join(sources_by_id[sid] for sid in valid_sources)
-                union_candidate = self.scorer.score(union_premise, hypothesis)
-                if union_candidate.entailment > best_score.entailment:
-                    best_score = union_candidate
-                    best_source_id = valid_sources[0]
+                        neutral = round(
+                            max(0.0, min(1.0, 1.0 - min_entailment - max_contradiction)), 4
+                        )
+                        best_score = NLIScore(
+                            entailment=min_entailment,
+                            neutral=neutral,
+                            contradiction=max_contradiction,
+                        )
+                        best_source_id = weakest_source
 
             cited_scores.append(best_score.entailment)
             is_entailed = (

@@ -307,3 +307,146 @@ def test_output_verifier_strips_uncited_facts_and_preserves_abstentions() -> Non
     assert stripped_abst.stripped_count == 1
     assert stripped_abst.average_entailment == 0.0
     assert stripped_abst.verified_text == ""
+
+
+def test_verbatim_whole_sentence_grounding_rejects_mutations_and_negation_slices() -> None:
+    """Exact normalized sentence match rescues int8 under-scores without allowing edits."""
+
+    class _UnderScoringInt8Sim:
+        def score(self, premise: str, hypothesis: str) -> NLIScore:
+            if "80 idle" in hypothesis and "80 idle" in premise:
+                return NLIScore(entailment=0.91, neutral=0.07, contradiction=0.02)
+            if "64ms" in hypothesis and "64ms" in premise:
+                return NLIScore(entailment=0.91, neutral=0.07, contradiction=0.02)
+            return NLIScore(entailment=0.05, neutral=0.10, contradiction=0.85)
+
+    verifier = OutputCitationVerifier(scorer=_UnderScoringInt8Sim(), entailment_threshold=0.95)
+    sources = {
+        "JIRA-1051": (
+            "[JIRA-1051] PgBouncer saturation.\n"
+            "Nightly Notion sync worker opens 80 idle-in-transaction connections.\n"
+            "We do NOT recommend reducing concurrency to 16."
+        ),
+        "JIRA-1064": (
+            "[JIRA-1064] Audit latency.\n"
+            "- Semantic cache hit returns verified response in 64ms with 0 cloud API calls."
+        ),
+    }
+
+    ok_1051 = verifier.verify(
+        "Nightly Notion sync worker opens 80 idle-in-transaction connections [JIRA-1051].",
+        sources,
+    )
+    assert ok_1051.passed is True
+    assert ok_1051.claims[0].entailment_score == 1.0
+
+    # Leading markdown bullet in source normalizes cleanly for exact match
+    ok_1064 = verifier.verify(
+        "Semantic cache hit returns verified response in 64ms with 0 cloud API calls [JIRA-1064].",
+        sources,
+    )
+    assert ok_1064.passed is True
+    assert ok_1064.claims[0].entailment_score == 1.0
+
+    # Mutated number must NOT match verbatim and stays stripped
+    bad_num = verifier.verify(
+        "Nightly Notion sync worker opens 40 idle-in-transaction connections [JIRA-1051].",
+        sources,
+    )
+    assert bad_num.passed is False
+    assert bad_num.stripped_count == 1
+
+    # Slicing off a negation prefix must NOT match whole-sentence equality and stays stripped
+    bad_neg = verifier.verify("reducing concurrency to 16 [JIRA-1051].", sources)
+    assert bad_neg.passed is False
+    assert bad_neg.stripped_count == 1
+
+
+def test_empty_parenthetical_source_cleanup_passes_verification() -> None:
+    """Empty `(Source [ID])` wrapper left after stripping tags cleans up cleanly."""
+    from src.guardrails.nli_verifier import _normalize_hypothesis
+
+    cleaned = _normalize_hypothesis(
+        "Every claim must achieve entailment >= 0.95 (Source [NOTION-22])."
+    )
+    assert cleaned == "Every claim must achieve entailment >= 0.95"
+    assert "(Source" not in cleaned
+
+
+def test_multi_source_conjunctive_guard_catches_half_true_half_lie() -> None:
+    """Multi-source compound claims require EVERY clause to be entailed independently."""
+
+    class _HalfTrueMaskingScorer:
+        def score(self, premise: str, hypothesis: str) -> NLIScore:
+            hyp = hypothesis.lower()
+            if "migration at 16:00 utc" in hyp and "budget cap" in hyp:
+                # Simulates DeBERTa scoring whole compound claim too high (0.92)
+                return NLIScore(entailment=0.92, neutral=0.06, contradiction=0.02)
+            if "migration at 16:00 utc" in hyp and "16:00 utc" in premise.lower():
+                return NLIScore(entailment=0.98, neutral=0.01, contradiction=0.01)
+            if "budget cap is $18,500" in hyp and "$18,500" in premise.lower():
+                return NLIScore(entailment=0.98, neutral=0.01, contradiction=0.01)
+            if "budget cap is $95,000" in hyp:
+                return NLIScore(entailment=0.001, neutral=0.009, contradiction=0.99)
+            return NLIScore(entailment=0.05, neutral=0.10, contradiction=0.85)
+
+    sources = {
+        "GMAIL-892": "DBA team runs the production migration at 16:00 UTC today.",
+        "NOTION-08": "The approved Q4 budget cap is $18,500/month.",
+    }
+    verifier = OutputCitationVerifier(scorer=_HalfTrueMaskingScorer(), entailment_threshold=0.95)
+
+    half_lie = verifier.verify(
+        "The DBA team runs the migration at 16:00 UTC today, "
+        "and the budget cap is $95,000/month [GMAIL-892] [NOTION-08].",
+        sources,
+    )
+    assert half_lie.passed is False
+    assert half_lie.stripped_count == 1
+    assert half_lie.claims[0].entailment_score <= 0.01
+    assert half_lie.claims[0].contradiction_score >= 0.95
+
+    both_true = verifier.verify(
+        "The DBA team runs the migration at 16:00 UTC today, "
+        "and the budget cap is $18,500/month [GMAIL-892] [NOTION-08].",
+        sources,
+    )
+    assert both_true.passed is True
+    assert both_true.stripped_count == 0
+    assert both_true.claims[0].entailment_score >= 0.98
+
+
+def test_single_source_conjunctive_clause_rescue_and_rejection() -> None:
+    """Single-source compound claim rescues only when ALL atomic clauses clear 0.95."""
+
+    class _ClauseScorer:
+        def score(self, premise: str, hypothesis: str) -> NLIScore:
+            hyp = hypothesis.lower()
+            if "causing" in hyp:
+                return NLIScore(entailment=0.90, neutral=0.08, contradiction=0.02)
+            if "policy is misconfigured to noeviction" in hyp:
+                return NLIScore(entailment=0.98, neutral=0.01, contradiction=0.01)
+            if "pods oomkill after 6 hours" in hyp:
+                return NLIScore(entailment=0.98, neutral=0.01, contradiction=0.01)
+            if "pods oomkill after 24 hours" in hyp:
+                return NLIScore(entailment=0.02, neutral=0.03, contradiction=0.95)
+            return NLIScore(entailment=0.10, neutral=0.80, contradiction=0.10)
+
+    sources = {"JIRA-1048": "Redis policy is noeviction; auth pods OOMKill after 6 hours."}
+    verifier = OutputCitationVerifier(scorer=_ClauseScorer(), entailment_threshold=0.95)
+
+    good = verifier.verify(
+        "Redis session cache policy is misconfigured to noeviction, "
+        "causing auth pods OOMKill after 6 hours [JIRA-1048].",
+        sources,
+    )
+    assert good.passed is True
+    assert good.claims[0].entailment_score >= 0.98
+
+    bad = verifier.verify(
+        "Redis session cache policy is misconfigured to noeviction, "
+        "causing auth pods OOMKill after 24 hours [JIRA-1048].",
+        sources,
+    )
+    assert bad.passed is False
+    assert bad.stripped_count == 1
