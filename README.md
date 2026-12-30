@@ -20,6 +20,7 @@ An enterprise-grade **Agentic RAG** workspace built with **LangGraph**, **MCP Py
 | **Neural `DeBERTa-v3` ONNX int8 NLI** | `>= 0.95` | **`0.9780`** valid / **`0.0008`** fake (`~20 ms/claim`, 0 PyTorch) |
 | **Semantic Cache Repeat Latency** | `< 80 ms` | **`39.54 ms`** (`sim=1.0`, `0` Groq API calls — **66× faster**) |
 | **50-Pair Offline Eval p95 Latency** | `< 2,500 ms` | **`136.38 ms`** (`93.24%` citation recall) |
+| **Custom Local `Meridian-3B-QLoRA v3.2` (RTX 3050)** | `> Base 3B` | **`0.7196` NLI** *(**`+12.1%` vs Base `0.6422`**, **`-28%` stripped**, `100%` recall, `$0.00`)* |
 | **Automated Test Suite (`pytest`)** | `100%` | **`92 / 92 passing`** (`ruff` clean across 54 files) |
 
 ---
