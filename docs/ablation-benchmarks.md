@@ -58,6 +58,22 @@ Fine-tuning a compact **3B open-weights model (`Qwen/Qwen2.5-3B-Instruct`)** wit
 
 ---
 
+## 🛡️ Layer 3 NLI Threshold & Structural Verification Ablation (`DeBERTa-v3-small ONNX int8`, `\$0.00`)
+
+Measured directly against **12 adversarial subtle lies** (mutated `$`, UTC times, timeouts, connection counts, latencies, negations, and `half_true_half_lie` combining a true `GMAIL-892` clause with a fake `$95,000/month` `NOTION-08` claim) and the **15 refused `Meridian-3B-QLoRA v3.2` drafts**:
+
+| Configuration | Gate `T` | Adversarial Lies Caught (of 12) | Max Lie Entailment | Leaks | `v3.2` Refusals Rescued (of 15) | Verdict |
+| :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| **Baseline** *(chunk + sentence + union)* | `0.95` | `12 / 12` | `0.9207` *(compound mask)* | `0` | `2 / 15` (`Q-011`, `Q-014`) | Safe, over-strict |
+| **Naive Threshold Lower** | `0.90` | `11 / 12` ❌ | `0.9207` | `half_true_half_lie` | `3 / 15` | **Rejected** |
+| **Naive Threshold Lower** | `0.85` | `11 / 12` ❌ | `0.9207` | `half_true_half_lie` | `5 / 15` | **Rejected** |
+| **Proposed Structural Upgrade** *(verbatim + conjunctive `AND` clause + empty-paren cleanup)* | **`0.95`** | **`12 / 12` ✅** | **`0.2031` (`−78%`!)** | **`0`** | **`6 / 15`** (`Q-002`, `Q-004`, `Q-008`, `Q-011`, `Q-014`, `Q-043`) | **Shipped** |
+| Proposed Structural Upgrade | `0.90` | `12 / 12` | `0.2031` | `0` | `6 / 15` *(no extra gain!)* | Unneeded |
+
+> **Key Takeaway:** Lowering the NLI gate from `0.95` to `0.90` or `0.85` **broke safety** by leaking `half_true_half_lie` (`0.9207`). Keeping `T = 0.95` and upgrading verification structure crushed `half_true_half_lie` (`0.9207 → 0.0009`, `contra=0.9958`), lowered worst-case lie entailment **`−78%`**, and rescued **more** valid `v3.2` answers than even naive `T = 0.85`.
+
+---
+
 ## 🧪 Reproducible Benchmark Commands
 
 ```powershell
