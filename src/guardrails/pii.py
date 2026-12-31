@@ -86,6 +86,29 @@ def _resolve_overlaps(candidates: list[RedactedEntity]) -> list[RedactedEntity]:
     return selected
 
 
+def _assign_numbered_placeholders(
+    selected: list[RedactedEntity],
+    value_map: dict[tuple[str, str], str],
+) -> list[RedactedEntity]:
+    """Assign deterministic per-entity-type numbered placeholders preserving coreference."""
+    assigned: list[RedactedEntity] = []
+    for entity in selected:
+        canonical = (
+            entity.original_value.strip().lower()
+            if entity.entity_type == "EMAIL_ADDRESS"
+            else entity.original_value.strip()
+        )
+        key = (entity.entity_type, canonical)
+        if key not in value_map:
+            base = _PLACEHOLDERS.get(entity.entity_type, f"[{entity.entity_type}]").strip("[]")
+            next_idx = (
+                sum(1 for existing_type, _ in value_map if existing_type == entity.entity_type) + 1
+            )
+            value_map[key] = f"[{base}_{next_idx}]"
+        assigned.append(entity.model_copy(update={"placeholder": value_map[key]}))
+    return assigned
+
+
 class PIIRedactor:
     """Redacts sensitive PII entities with optional Presidio NLP backing.
 
@@ -100,15 +123,19 @@ class PIIRedactor:
         entities: list[str] | None = None,
         *,
         use_presidio: bool = False,
+        numbered_placeholders: bool = False,
     ) -> None:
         """Initialize the PII redactor.
 
         Args:
             entities: Entity identifiers to detect and mask.
             use_presidio: Attempt to load Microsoft Presidio analyzer if installed.
+            numbered_placeholders: Emit numbered placeholders (`[EMAIL_1]`, `[EMAIL_2]`)
+                preserving entity identity instead of collapsing to `[EMAIL]`.
         """
         self.entities = list(entities) if entities is not None else list(_DEFAULT_ENTITIES)
         self._use_presidio = use_presidio
+        self._numbered_placeholders = numbered_placeholders
         self._analyzer = None
         self._presidio_checked = False
 
@@ -149,11 +176,20 @@ class PIIRedactor:
                 )
         return found
 
-    def redact(self, text: str) -> PIIRedactionResult:
+    def redact(
+        self,
+        text: str,
+        *,
+        numbered: bool | None = None,
+        value_map: dict[tuple[str, str], str] | None = None,
+    ) -> PIIRedactionResult:
         """Detect and replace PII spans in `text` with placeholder tokens.
 
         Args:
             text: Raw user prompt or retrieved workspace document text.
+            numbered: Override instance `numbered_placeholders` setting when provided.
+            value_map: Optional shared `(entity_type, canonical_value) -> placeholder`
+                mapping enabling cross-chunk coreference numbering.
 
         Returns:
             `PIIRedactionResult` with masked text, audit spans, and timing.
@@ -184,6 +220,11 @@ class PIIRedactor:
                 )
 
         selected = _resolve_overlaps(candidates)
+        use_numbered = self._numbered_placeholders if numbered is None else numbered
+        if use_numbered:
+            selected = _assign_numbered_placeholders(
+                selected, value_map if value_map is not None else {}
+            )
 
         # Replace spans from right to left so character offsets stay exact
         sanitized = text

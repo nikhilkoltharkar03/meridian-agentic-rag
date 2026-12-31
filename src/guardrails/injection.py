@@ -222,6 +222,7 @@ def sanitize_retrieved_context(
     *,
     scanner: PromptInjectionScanner | None = None,
     redactor: PIIRedactor | None = None,
+    numbered_placeholders: bool = True,
 ) -> ContextSanitizationResult:
     """Defend against indirect prompt injections and PII leaks in retrieved chunks.
 
@@ -233,6 +234,8 @@ def sanitize_retrieved_context(
         chunks: Workspace chunks retrieved via ChromaDB or live MCP tools.
         scanner: Optional `PromptInjectionScanner`.
         redactor: Optional `PIIRedactor`.
+        numbered_placeholders: When `True`, shares a coreference map across chunks
+            so distinct owners become `[EMAIL_1]`, `[EMAIL_2]`, etc.
 
     Returns:
         `ContextSanitizationResult` containing safe redacted chunks and block audit.
@@ -244,6 +247,7 @@ def sanitize_retrieved_context(
     blocked_ids: list[str] = []
     findings: dict[str, list[str]] = {}
     pii_count = 0
+    shared_value_map: dict[tuple[str, str], str] = {}
 
     for chunk in chunks:
         scan = active_scanner.scan(chunk.text)
@@ -252,7 +256,11 @@ def sanitize_retrieved_context(
             findings[chunk.chunk_id] = scan.categories
             continue
 
-        redacted = active_redactor.redact(chunk.text)
+        redacted = active_redactor.redact(
+            chunk.text,
+            numbered=numbered_placeholders,
+            value_map=shared_value_map,
+        )
         if redacted.pii_detected:
             pii_count += len(redacted.entities)
             clean_chunks.append(chunk.model_copy(update={"text": redacted.sanitized_text}))

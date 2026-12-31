@@ -75,3 +75,35 @@ def test_respects_entity_scope_and_empty_input() -> None:
     empty = redactor.redact("")
     assert empty.pii_detected is False
     assert empty.sanitized_text == ""
+
+
+def test_numbered_placeholders_preserve_coreference_and_distinct_owners() -> None:
+    """Numbered mode keeps same identity consistent while separating distinct owners."""
+    redactor = PIIRedactor(numbered_placeholders=True)
+    sample = (
+        "Owner priya.nair@company.internal (+91-9822011223) escalated to "
+        "arjun.mehta@company.internal (+91-9811122233); CC Priya.Nair@company.internal."
+    )
+    res = redactor.redact(sample)
+    assert res.sanitized_text == (
+        "Owner [EMAIL_1] ([PHONE_1]) escalated to [EMAIL_2] ([PHONE_2]); CC [EMAIL_1]."
+    )
+    assert [e.placeholder for e in res.entities] == [
+        "[EMAIL_1]",
+        "[PHONE_1]",
+        "[EMAIL_2]",
+        "[PHONE_2]",
+        "[EMAIL_1]",
+    ]
+    assert any("-> [EMAIL_1]" in item for item in res.masked_summary)
+    assert any("-> [EMAIL_2]" in item for item in res.masked_summary)
+
+    # Shared value_map keeps identities consistent across separate redact() calls
+    shared: dict[tuple[str, str], str] = {}
+    first = redactor.redact("Assigned to priya.nair@company.internal.", value_map=shared)
+    second = redactor.redact(
+        "Follow up with arjun.mehta@company.internal and priya.nair@company.internal.",
+        value_map=shared,
+    )
+    assert first.sanitized_text == "Assigned to [EMAIL_1]."
+    assert second.sanitized_text == "Follow up with [EMAIL_2] and [EMAIL_1]."

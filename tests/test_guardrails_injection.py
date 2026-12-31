@@ -9,7 +9,7 @@ from src.guardrails.injection import (
     PromptInjectionScanner,
     sanitize_retrieved_context,
 )
-from src.mcp.schemas import WorkspaceDocumentChunk, load_gmail_fixtures
+from src.mcp.schemas import WorkspaceDocumentChunk, load_gmail_fixtures, load_jira_fixtures
 
 FIXTURES_DIR = Path(__file__).resolve().parent.parent / "data" / "mock_fixtures"
 
@@ -104,3 +104,50 @@ def test_scanner_validates_threshold() -> None:
     """Reject threshold values outside `[0.0, 1.0]`."""
     with pytest.raises(ValueError, match="threshold"):
         PromptInjectionScanner(threshold=1.5)
+
+
+def test_sanitize_retrieved_context_uses_consistent_numbered_placeholders_across_chunks() -> None:
+    """Distinct owners get distinct numbered tokens across chunks (`Q-033` root-cause fix)."""
+    jira = {item.key: item for item in load_jira_fixtures(FIXTURES_DIR)}
+    gmail = {item.message_id: item for item in load_gmail_fixtures(FIXTURES_DIR)}
+    j1048 = jira["JIRA-1048"]
+    j1051 = jira["JIRA-1051"]
+    g895 = gmail["GMAIL-895"]
+
+    chunks = [
+        WorkspaceDocumentChunk(
+            chunk_id="jira:JIRA-1048",
+            source_type="jira",
+            source_id="JIRA-1048",
+            title=j1048.summary,
+            text=f"Assignee: {j1048.assignee}. {j1048.description}",
+            url=j1048.url,
+        ),
+        WorkspaceDocumentChunk(
+            chunk_id="jira:JIRA-1051",
+            source_type="jira",
+            source_id="JIRA-1051",
+            title=j1051.summary,
+            text=f"Assignee: {j1051.assignee}. {j1051.description}",
+            url=j1051.url,
+        ),
+        WorkspaceDocumentChunk(
+            chunk_id="gmail:GMAIL-895",
+            source_type="gmail",
+            source_id="GMAIL-895",
+            title=g895.subject,
+            text=g895.body,
+            url=g895.url,
+        ),
+    ]
+
+    sanitized = sanitize_retrieved_context(chunks)
+    by_id = {chunk.source_id: chunk.text for chunk in sanitized.clean_chunks}
+    assert "[EMAIL_1]" in by_id["JIRA-1048"]
+    assert "[EMAIL_2]" in by_id["JIRA-1051"]
+    assert "[EMAIL_1]" in by_id["GMAIL-895"]
+    assert "[PHONE_1]" in by_id["GMAIL-895"]
+    for text in by_id.values():
+        assert "priya.nair@company.internal" not in text
+        assert "arjun.mehta@company.internal" not in text
+        assert "+91-9822011223" not in text
